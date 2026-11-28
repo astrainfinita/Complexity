@@ -34,7 +34,8 @@ variable {k : ℕ}
 /-- The code of a register bank is that of the list of its registers. -/
 @[instance_reducible]
 def cfgEncoding (k : ℕ) : UniqueEncoding Tree (Cfg k) :=
-  UniqueEncoding.ofEquiv inferInstance ⟨Cfg.regs, Cfg.mk, fun _ => rfl, fun _ => rfl⟩
+  UniqueEncoding.ofEquiv inferInstance
+    ⟨fun c => FinVector.ofFn c.regs, fun v => ⟨v.get⟩, fun _ => rfl, fun _ => rfl⟩
 
 attribute [local instance] cfgEncoding
 
@@ -61,30 +62,32 @@ section Machine
 variable {Q : Type} {n : ℕ} (e : Q ≃ Fin n)
 
 /-- The one-hot bits of a control state. -/
-def stateBits (q : Q) : Fin n → Bool := fun j => decide (e q = j)
+def stateBits (q : Q) : List Bool := List.ofFn fun j => decide (e q = j)
+
+@[simp] theorem length_stateBits (q : Q) : (stateBits e q).length = n := List.length_ofFn
 
 /-- Distinct control states have distinct bits. -/
 theorem stateBits_injective : Function.Injective (stateBits e) := by
   intro q q' h
-  have := congrFun h (e q')
-  simpa [stateBits] using this
+  simpa using congrFun (List.ofFn_injective h) (e q')
 
 /-- The code of the bits of a control state has at most `4 * n + 1` nodes. -/
 theorem size_encode_stateBits (q : Q) : ⌜stateBits e q⌝ₜ.size ≤ 4 * n + 1 :=
-  (size_encode_fin_function_le _ 3 fun _ => size_encode_bool_le _).trans_eq (by ring)
+  (size_encode_list_le _ 3 fun _ _ => size_encode_bool_le _).trans_eq (by
+    rw [length_stateBits]; ring)
 
 /-- The control state whose bits begin a list of bits; any state if there is none, `q₀` showing
 that one exists. -/
 noncomputable def decodeState (q₀ : Q) (l : List Bool) : Q :=
   haveI : Nonempty Q := ⟨q₀⟩
-  Function.invFun (fun q => List.ofFn (stateBits e q)) (l.take n)
+  Function.invFun (stateBits e) (l.take n)
 
 /-- The bits of a control state, followed by any bits, decode to that state. -/
 theorem decodeState_append (q₀ q : Q) (l : List Bool) :
-    decodeState e q₀ (List.ofFn (stateBits e q) ++ l) = q := by
-  rw [decodeState, List.take_left' List.length_ofFn]
+    decodeState e q₀ (stateBits e q ++ l) = q := by
+  rw [decodeState, List.take_left' (length_stateBits e q)]
   have : Nonempty Q := ⟨q₀⟩
-  exact Function.leftInverse_invFun (List.ofFn_injective.comp (stateBits_injective e)) q
+  exact Function.leftInverse_invFun (stateBits_injective e) q
 
 variable {e}
 
@@ -94,10 +97,10 @@ def decodeObs (l : List Bool) : Fin k → Bool := fun i => l.getD (n + i) false
 
 /-- The observation after the bits of a control state is read back. -/
 theorem decodeObs_append (q : Q) (o : Fin k → Bool) :
-    decodeObs n (List.ofFn (stateBits e q) ++ List.ofFn o) = o := by
+    decodeObs n (stateBits e q ++ List.ofFn o) = o := by
   funext i
   rw [decodeObs, List.getD_eq_getElem?_getD, List.getElem?_append_right (by simp),
-    List.length_ofFn, Nat.add_sub_cancel_left, List.getElem?_ofFn]
+    length_stateBits, Nat.add_sub_cancel_left, List.getElem?_ofFn]
   simp only [Fin.is_lt, ↓reduceDIte, Option.getD_some]
 
 variable [UniqueEncoding Tree Q]
@@ -105,20 +108,22 @@ variable [UniqueEncoding Tree Q]
 /-- The subtree at `regPath i` of a configuration's code is register `i`. -/
 theorem subtree_regPath (x : Q × Cfg k) (i : Fin k) : ⌜x⌝ₜ.subtree (regPath i) = x.2.regs i := by
   rw [regPath, ← List.singleton_append, Tree.subtree_append, ← Prod.encode_snd, encode_cfg,
-    ← encode_fin_function, ← encode_fin_apply, Tree.encode_self]
+    ← encode_list_getElem _ _ (by simp only [List.length_ofFn, Fin.is_lt]), List.getElem_ofFn,
+    Tree.encode_self]
 
 /-- The root at `statePath j` of a configuration's code is bit `j` of its state. -/
 theorem root_statePath (hQ : ∀ q, ⌜q⌝ₜ = ⌜stateBits e q⌝ₜ) (x : Q × Cfg k) (j : Fin n) :
-    (⌜x⌝ₜ.subtree (statePath j)).root = stateBits e x.1 j := by
-  rw [statePath, ← List.singleton_append, Tree.subtree_append, ← Prod.encode_fst, hQ,
-    ← encode_fin_apply, root_encode_bool]
+    (⌜x⌝ₜ.subtree (statePath j)).root = decide (e x.1 = j) := by
+  rw [statePath, ← List.singleton_append, Tree.subtree_append, ← Prod.encode_fst, hQ, stateBits,
+    ← encode_list_getElem _ _ (by simp only [List.length_ofFn, Fin.is_lt]), List.getElem_ofFn,
+    root_encode_bool]
 
 /-- The roots at `rootPaths` are the state bits followed by the observation. -/
 theorem map_rootPaths (hQ : ∀ q, ⌜q⌝ₜ = ⌜stateBits e q⌝ₜ) (x : Q × Cfg k) :
     (rootPaths n k).map (fun p => (⌜x⌝ₜ.subtree p).root) =
-      List.ofFn (stateBits e x.1) ++ List.ofFn (observe x.2 : Fin k → Bool) := by
+      stateBits e x.1 ++ List.ofFn (observe x.2 : Fin k → Bool) := by
   simp only [rootPaths, List.map_append, List.map_ofFn, Function.comp_def, root_statePath hQ,
-    subtree_regPath, ← Cfg.observe_def]
+    subtree_regPath, ← Cfg.observe_def, stateBits]
 
 /-- The assembly of register `i` after an action, from the code of the configuration before. -/
 def assembly : Action k → Fin k → Assembly

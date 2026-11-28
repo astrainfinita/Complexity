@@ -112,9 +112,9 @@ example {α : Type*} {F : α → Type*} [UniqueEncoding Tree α]
 
 @[tree_encoding]
 inductive Reordered (α : Type*) : ℕ → ℕ → Type _ where
-  | mk {m n : ℕ} (value : α) (select : Fin m → Fin n) : Reordered α n m
+  | mk {m n : ℕ} (value : α) (select : FinVector (Fin n) m) : Reordered α n m
 
-example {α : Type*} [UniqueEncoding Tree α] {n m : ℕ} (a : α) (s : Fin m → Fin n) :
+example {α : Type*} [UniqueEncoding Tree α] {n m : ℕ} (a : α) (s : FinVector (Fin n) m) :
     encode Tree (Reordered.mk a s) = .pair (encode Tree a) (encode Tree s) := rfl
 
 run_cmd do

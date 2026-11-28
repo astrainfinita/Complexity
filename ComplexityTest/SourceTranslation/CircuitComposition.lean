@@ -84,8 +84,7 @@ example := (by source_fun_prop :
 -- Guards that a program cannot see a wire table as a function `Fin k → Fin n`: a `match` on a
 -- circuit, which binds the tables as functions, is not translated; neither is a circuit or a gate
 -- built from a function literal, an operation on circuits (`relabel`, `keepWires`, `mapOutputs`)
--- at a function other than `v.get`, a `FinVector` built by `FinVector.ofFn`, a `FinVector`'s
--- indexing function as a result, nor a circuit built from a stored function table.
+-- at a function other than `v.get`, nor a `FinVector` built by `FinVector.ofFn`.
 example : True := by
   fail_if_success have := (by source_fun_prop :
     HasProgramInO (fun x : Σ n, Circuit .booleanAlgebra n 1 =>
@@ -111,11 +110,13 @@ example : True := by
   fail_if_success have := (by source_fun_prop :
     HasProgramInO (fun n : ℕ =>
       (⟨n, FinVector.ofFn (fun i : Fin n => i)⟩ : Σ n, FinVector (Fin n) n)) _ _ _)
-  fail_if_success have := (by source_fun_prop :
-    HasProgramInO (fun x : Σ n, FinVector (Fin n) n => x.2.get) _ _ _)
-  fail_if_success have := (by source_fun_prop :
-    HasProgramInO (fun x : Σ n, Σ m, (Fin m → Fin n) =>
-      (⟨x.1, x.2.1, Circuit.outputs x.2.2⟩ : Σ n, Σ m, Circuit .booleanAlgebra n m)) _ _ _)
+  trivial
+
+-- Guards that a function `Fin m → Fin n` has no encoding. A program therefore cannot return a
+-- `FinVector`'s indexing function or take a stored function table as input: such a statement does
+-- not elab, before the translation is reached.
+example : True := by
+  fail_if_success have : UniqueEncoding Tree (Fin 3 → Fin 2) := inferInstance
   trivial
 
 theorem rewireStored_fp : rewireStored ∈ FP .tree := hasProgramIn_rewireStored.mem_fp

@@ -14,9 +14,9 @@ public import Complexity.Encoding.Sigma
 
 /-! # Tree encodings and matchers for circuits
 
-A circuit is encoded directly as a tree whose wire tables are `FinVector`s, so its encoding does not
-depend on `UniqueEncoding Tree (Fin n → α)`. Input and output counts are supplied by the circuit
-type. A gate stores its arity, operation symbol, input wires, and continuation, in that order.
+A circuit is encoded directly as a tree whose wire tables are stored as `FinVector`s. Input and
+output counts are supplied by the circuit type. A gate stores its arity, operation symbol, input
+wires, and continuation, in that order.
 
 Programs see the wire tables of a circuit only as `FinVector`s. A `match` on a circuit binds them as
 functions `Fin k → Fin n`, so it is not translated: `Circuit.caseView` is not an instance. Programs

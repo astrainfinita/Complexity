@@ -84,22 +84,23 @@ example : negated.decode false = Part.some true :=
 
 end Pullback
 
-section FiniteFunctions
+section Vectors
 
-example (f : Fin 3 → Fin 2) : encode Tree f = encode Tree (List.ofFn f) := rfl
+example (v : FinVector (Fin 2) 3) : encode Tree v = encode Tree v.toList := rfl
 
-example (f : Fin 3 → Fin 2) : decode (Fin 3 → Fin 2) (encode Tree f) = Part.some f :=
-  UniqueEncoding.decode_encode f
+example (v : FinVector (Fin 2) 3) : decode (FinVector (Fin 2) 3) (encode Tree v) = Part.some v :=
+  UniqueEncoding.decode_encode v
 
-example : encode Tree (![1, 0, 1] : Fin 3 → Fin 2) = encode Tree ([1, 0, 1] : List ℕ) := rfl
+example : encode Tree (FinVector.ofFn ![1, 0, 1] : FinVector (Fin 2) 3) =
+    encode Tree ([1, 0, 1] : List ℕ) := rfl
 
-example : encode Tree (Fin.elim0 : Fin 0 → Fin 0) = Tree.nil := rfl
+example : encode Tree (FinVector.ofFn Fin.elim0 : FinVector (Fin 0) 0) = Tree.nil := rfl
 
-example : List.decodeFinFunction 2 ([false] : List Bool) = none := rfl
+example : List.decodeFinVector 2 ([false] : List Bool) = none := rfl
 
-example : List.decodeFinFunction 2 ([false, true, false] : List Bool) = none := rfl
+example : List.decodeFinVector 2 ([false, true, false] : List Bool) = none := rfl
 
-example : (List.decodeFinFunction 2 [false, true]).map (fun f => f 1) = some true := rfl
+example : (List.decodeFinVector 2 [false, true]).map (fun v => v.get 1) = some true := rfl
 
 example : decode (Fin 0) (encode Tree (0 : ℕ)) = Part.none := by
   apply Part.eq_none_iff.mpr
@@ -114,15 +115,25 @@ example : decode (Fin 2) (encode Tree (2 : ℕ)) = Part.none := by
     simpa only [encode_fin, UniqueEncoding.encode_inj] using hcode
   exact (Nat.ne_of_lt i.isLt) heq
 
-example : decode (Fin 3 → Bool) (encode Tree [false, true]) = Part.none := by
+-- Guards that a list of the wrong length does not decode to a vector.
+example : decode (FinVector Bool 3) (encode Tree [false, true]) = Part.none := by
   apply Part.eq_none_iff.mpr
-  intro f hf
-  have heq : List.ofFn f = [false, true] := by
-    simpa using UniqueEncoding.mem_decode_iff.mp hf
-  have := congrArg List.length heq
-  simp at this
+  intro v hv
+  have heq := UniqueEncoding.mem_decode_iff.mp hv
+  rw [encode_finVector, UniqueEncoding.encode_inj] at heq
+  simpa using congrArg List.length heq
 
-end FiniteFunctions
+-- Guards that a list with an entry out of range does not decode to a vector of indices.
+example : decode (FinVector (Fin 2) 2) (encode Tree ([0, 2] : List ℕ)) = Part.none := by
+  apply Part.eq_none_iff.mpr
+  intro v hv
+  have heq := UniqueEncoding.mem_decode_iff.mp hv
+  rw [← encode_finVector_map_val, encode_finVector, UniqueEncoding.encode_inj] at heq
+  have h2 : 2 ∈ (v.map Fin.val).toList := by simp [heq]
+  obtain ⟨i, hi⟩ := (FinVector.mem_toList_iff _ _).mp h2
+  exact absurd hi (Nat.ne_of_lt (v.get i).isLt)
+
+end Vectors
 
 -- Both instances reuse the exact encoders used by the tree-machine simulation.
 example (xs : List Bool) : ⌜xs⌝ₜ = Tree.encodeBitList xs := rfl
@@ -163,7 +174,7 @@ example {α : Type*} [e : Encoding Tree α] {a : α} {t : Tree} (h : a ∈ decod
 
 example (i : Fin 3) : ⌜i⌝₂.toList = BitList.encodeTree ⌜i⌝ₜ := rfl
 example (x : {n : ℕ // n > 0}) : ⌜x⌝₂.toList = BitList.encodeTree ⌜x⌝ₜ := rfl
-example (f : Fin 3 → Bool) : ⌜f⌝₂.toList = BitList.encodeTree ⌜f⌝ₜ := rfl
+example (v : FinVector Bool 3) : ⌜v⌝₂.toList = BitList.encodeTree ⌜v⌝ₜ := rfl
 example (n : ℕ) : ⌜n⌝₂ = ⌜n.bits⌝₂ := rfl
 
 -- Cancel decoding before simplifying the composed encoder.
