@@ -1068,7 +1068,8 @@ end Prefix
 section Map
 
 variable {ε : Type*} {α β : ε → Type*} [∀ x, UniqueEncoding Tree (β x)]
-  {xs : (x : ε) → List (α x)} {f : (x : ε) → α x → β x}
+  {xs : (x : ε) → List (α x)} {n : ε → ℕ} {v : (x : ε) → FinVector (α x) (n x)}
+  {f : (x : ε) → α x → β x}
 
 /-- The code of a mapped list is polynomial in a measure `s` of its input when the list's length
 is, and so are the codes of the images of the elements that occur. The elements may have a type
@@ -1092,6 +1093,26 @@ image of each element that occurs, multiplied by the length, is. -/
     fun x => ?_
   simp only [size_encode_list, List.map_map, Function.comp_def, List.length_map]
   omega
+
+/-- The code of a mapped vector is polynomial in a measure `s` of its input when the vector's
+length is, and so are the codes of the images of the entries. -/
+@[dominated_traversal] theorem IsPoly.size_encode_finVector_map {s : ε → ℕ} (hn : IsPoly s n)
+    (h : IsPoly (fun z : {p : Σ x, α x // p.2 ∈ (v p.1).toList} => s z.1.1)
+      fun z => ⌜f z.1.1 z.1.2⌝ₜ.size) :
+    IsPoly s fun x => ⌜(v x).map (f x)⌝ₜ.size := by
+  simp only [Complexity.size_encode_finVector_map]
+  exact IsPoly.size_encode_map (by simpa only [FinVector.length_toList] using hn) h
+
+/-- The code of a mapped vector is within `g` when the vector's length plus one is and the code of
+the image of each entry, multiplied by the length, is. -/
+@[dominated_traversal mul] theorem Dominated.size_encode_finVector_map_of_mul {g : ε → ℕ}
+    (hn : Dominated (fun x => n x + 1) g)
+    (h : Dominated (fun z : {p : Σ x, α x // p.2 ∈ (v p.1).toList} =>
+      n z.1.1 * ⌜f z.1.1 z.1.2⌝ₜ.size) fun z => g z.1.1) :
+    Dominated (fun x => ⌜(v x).map (f x)⌝ₜ.size) g := by
+  simp only [Complexity.size_encode_finVector_map]
+  exact Dominated.size_encode_map_of_mul (by simpa only [FinVector.length_toList] using hn)
+    (by simpa only [FinVector.length_toList] using h)
 
 variable [∀ x, UniqueEncoding Tree (α x)]
 
@@ -1117,6 +1138,16 @@ each element that occurs is linear in the element's code. -/
     (.refl _)).mono_left fun x => ?_).trans hxs
   simp only [size_encode_list, List.map_map, Function.comp_def, List.length_map]
   omega
+
+/-- The code of a mapped vector is within `g` when the vector's code is and the code of the image
+of each entry is linear in the entry's code. -/
+@[dominated_traversal] theorem Dominated.size_encode_finVector_map {g : ε → ℕ}
+    (hv : Dominated (fun x => ⌜v x⌝ₜ.size) g)
+    (h : Dominated (fun z : {p : Σ x, α x // p.2 ∈ (v p.1).toList} => ⌜f z.1.1 z.1.2⌝ₜ.size)
+      fun z => ⌜z.1.2⌝ₜ.size) :
+    Dominated (fun x => ⌜(v x).map (f x)⌝ₜ.size) g := by
+  simp only [Complexity.size_encode_finVector_map]
+  exact Dominated.size_encode_map hv h
 
 end Map
 

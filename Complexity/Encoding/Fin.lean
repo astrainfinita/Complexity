@@ -45,12 +45,12 @@ theorem encode_finVector_finRange [UniqueEncoding Tree ℕ] (n : ℕ) :
   rfl
 
 /-- Increasing the bound on stored indices does not traverse or change their codes. -/
-@[simp high, dominated_expand] theorem encode_finVector_map_castSucc [UniqueEncoding Tree ℕ]
+@[simp high, dominated_simp] theorem encode_finVector_map_castSucc [UniqueEncoding Tree ℕ]
     {n k : ℕ} (v : FinVector (Fin k) n) : ⌜v.map Fin.castSucc⌝ₜ = ⌜v⌝ₜ :=
   encode_finVector_map_of_encode Fin.castSucc (fun _ => rfl) v
 
 /-- Erasing the bounds of stored indices does not traverse or change their codes. -/
-@[simp high, dominated_expand] theorem encode_finVector_map_val [UniqueEncoding Tree ℕ] {n k : ℕ}
+@[simp high, dominated_simp] theorem encode_finVector_map_val [UniqueEncoding Tree ℕ] {n k : ℕ}
     (v : FinVector (Fin k) n) : ⌜v.map Fin.val⌝ₜ = ⌜v⌝ₜ :=
   encode_finVector_map_of_encode Fin.val (fun _ => rfl) v
 

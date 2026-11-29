@@ -131,6 +131,41 @@ example : HasProgramIn (fun x : Σ n, FinVector ℕ n × Fin n => x.2.1.get x.2.
     IsO(fun x => ⌜x⌝ₜ.size ^ 2) IsO(fun x => ⌜x⌝ₜ.size) := by
   fill_hole program in source_fun_prop
 
+-- Guards that the code of a mapped vector is known as that of the mapped list of its entries
+-- (`IsPoly.size_encode_finVector_map`): mapping a stored vector is polynomial in time and peak.
+example : HasProgramIn
+    (fun x : Σ n, FinVector Bool n => (⟨x.1, x.2.map (!·)⟩ : Σ n, FinVector Bool n))
+    hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size) (IsPoly fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
+
+-- Guards the linear bound of the same map (`Dominated.size_encode_finVector_map`): time and peak
+-- within the code.
+example : HasProgramIn
+    (fun x : Σ n, FinVector Bool n => (⟨x.1, x.2.map (!·)⟩ : Σ n, FinVector Bool n))
+    hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
+
+-- Guards a map whose callback grows with the entry (`IsPoly.size_encode_finVector_map`): the
+-- entry's code is bounded by the vector's through `size_encode_le_finVector_of_mem`.
+example : HasProgramIn (fun x : Σ n, FinVector (List ℕ) n =>
+      (⟨x.1, x.2.map List.reverse⟩ : Σ n, FinVector (List ℕ) n))
+    hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size) (IsPoly fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
+
+-- Guards the quadratic bound of a map whose callback captures an outer list
+-- (`Dominated.size_encode_finVector_map_of_mul`): each image is the captured list plus the entry,
+-- bounded through `size_encode_le_finVector_of_mem`, times the length.
+example : HasProgramIn (fun x : Σ n, List ℕ × FinVector (List ℕ) n =>
+      (⟨x.1, x.2.2.map (fun l => x.2.1 ++ l)⟩ : Σ n, FinVector (List ℕ) n))
+    hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size ^ 2) IsO(fun x => ⌜x⌝ₜ.size ^ 2) := by
+  fill_hole program in source_fun_prop
+
+-- Guards the polynomial bounds for a vector built pointwise by mapping over `FinVector.finRange`.
+example : HasProgramIn (fun x : Σ n, FinVector Bool n =>
+      (⟨x.1, (FinVector.finRange x.1).map (fun i => !x.2.get i)⟩ : Σ n, FinVector Bool n))
+    hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size) (IsPoly fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
+
 end Vector
 
 section Library

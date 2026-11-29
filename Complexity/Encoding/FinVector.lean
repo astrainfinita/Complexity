@@ -193,6 +193,11 @@ theorem encode_finVector_map_of_encode {α β : Type*} [UniqueEncoding Tree α]
     (v : FinVector α n) (i : Fin n) : ⌜v.get i⌝ₜ.size ≤ ⌜v⌝ₜ.size :=
   size_encode_le_list_of_mem ((FinVector.mem_toList_iff v _).mpr ⟨i, rfl⟩)
 
+/-- An entry occurring in a vector's list fits in the vector's code. -/
+@[dominated_forward] theorem size_encode_le_finVector_of_mem {α : Type*} [UniqueEncoding Tree α]
+    {n : ℕ} {a : α} {v : FinVector α n} (h : a ∈ v.toList) : ⌜a⌝ₜ.size ≤ ⌜v⌝ₜ.size :=
+  size_encode_le_list_of_mem h
+
 /-- A vector's code fits within its length times a uniform entry-code bound plus spine overhead. -/
 theorem size_encode_finVector_le {α : Type*} [UniqueEncoding Tree α] {n : ℕ} (v : FinVector α n)
     (bound : ℕ) (h : ∀ i, ⌜v.get i⌝ₜ.size ≤ bound) : ⌜v⌝ₜ.size ≤ n * (bound + 1) + 1 := by
@@ -213,5 +218,10 @@ theorem size_encode_finVector_le {α : Type*} [UniqueEncoding Tree α] {n : ℕ}
     (v : FinVector α m) (w : FinVector α n) : ⌜v ++ w⌝ₜ.size + 1 = ⌜v⌝ₜ.size + ⌜w⌝ₜ.size := by
   simpa only [encode_finVector, FinVector.toList_append] using
     size_encode_list_append v.toList w.toList
+
+/-- Mapping a vector stores the mapped list of its entries. -/
+theorem size_encode_finVector_map {α β : Type*} [UniqueEncoding Tree β] {n : ℕ}
+    (f : α → β) (v : FinVector α n) : ⌜v.map f⌝ₜ.size = ⌜v.toList.map f⌝ₜ.size := by
+  rw [encode_finVector, FinVector.toList_map]
 
 end Complexity
