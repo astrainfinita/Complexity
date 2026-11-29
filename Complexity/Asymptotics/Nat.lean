@@ -380,6 +380,12 @@ structure IsPoly {α : Type*} (s t : α → ℕ) : Prop where
   /-- A degree bounding `t` by a power of `s + 1`. -/
   exists_dominated : ∃ d, Dominated t fun a => (s a + 1) ^ d
 
+/-- A polynomial bound has one degree and one coefficient bounding `t` on every input. -/
+theorem isPoly_iff_exists_le_mul_add_one_pow {α : Type*} {s t : α → ℕ} :
+    IsPoly s t ↔ ∃ d C, ∀ a, t a ≤ C * (s a + 1) ^ d :=
+  ⟨fun ⟨h⟩ => by simpa only [dominated_iff, Nat.nsmul_eq_mul] using h,
+    fun h => ⟨by simpa only [dominated_iff, Nat.nsmul_eq_mul] using h⟩⟩
+
 namespace IsPoly
 
 variable {α : Type*} {s f g : α → ℕ}
@@ -486,11 +492,10 @@ stated on values becomes a budget indexed by the measure, which may then be comp
 value of the measure. -/
 theorem exists_monotone (h : IsPoly s f) :
     ∃ T : ℕ → ℕ, Monotone T ∧ IsPoly (fun n => n) T ∧ ∀ a, f a ≤ T (s a) := by
-  obtain ⟨d, C, h⟩ := h
+  obtain ⟨d, C, h⟩ := isPoly_iff_exists_le_mul_add_one_pow.1 h
   exact ⟨fun n => C * (n + 1) ^ d,
     fun m n hmn => Nat.mul_le_mul_left _ (Nat.pow_le_pow_left (Nat.succ_le_succ hmn) d),
-    ⟨d, C, fun n => by simp only [Nat.nsmul_eq_mul, le_refl]⟩,
-    fun a => by simpa only [Nat.nsmul_eq_mul] using h a⟩
+    isPoly_iff_exists_le_mul_add_one_pow.2 ⟨d, C, fun _ => le_rfl⟩, h⟩
 
 end IsPoly
 
@@ -509,13 +514,13 @@ bounded by a power: the constant absorbs the finitely many initial sizes. So pol
 need no separate eventual notion. -/
 theorem isPoly_iff_exists_dominatedAtTop_pow {t : ℕ → ℕ} :
     IsPoly (fun n => n) t ↔ ∃ d, DominatedAtTop t (fun n => n ^ d) := by
+  rw [isPoly_iff_exists_le_mul_add_one_pow]
   constructor
   · rintro ⟨d, C, h⟩
-    exact ⟨d, .of_le_mul_add_one_pow C d fun n => by simpa only [Nat.nsmul_eq_mul] using h n⟩
+    exact ⟨d, .of_le_mul_add_one_pow C d h⟩
   · rintro ⟨d, h⟩
     obtain ⟨c, n₀, h⟩ := dominatedAtTop_iff.1 h
     refine ⟨d, c + ∑ n ∈ Finset.range n₀, t n, fun n => ?_⟩
-    simp only [Nat.nsmul_eq_mul]
     by_cases hn : n₀ ≤ n
     · calc t n ≤ c * n ^ d := h n hn
         _ ≤ c * (n + 1) ^ d := Nat.mul_le_mul_left _ (Nat.pow_le_pow_left (Nat.le_succ n) d)

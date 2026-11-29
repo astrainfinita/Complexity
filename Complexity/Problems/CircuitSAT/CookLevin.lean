@@ -84,7 +84,8 @@ theorem NP.manyOneReducible_circuitSAT {α : Type*} [UniqueEncoding (RawWord Boo
     {p : α → Prop} (hp : p ∈ NP .ntm) :
     ManyOneReducible C p CircuitSAT := by
   rw [← StackMachine.np_eq_ntm, NP.mem_iff_isPoly] at hp
-  obtain ⟨t, s, ⟨R, ⟨κ, _, Q, _, M, rfl⟩, hdec⟩, d, c, hc⟩ := hp
+  obtain ⟨t, s, ⟨R, ⟨κ, _, Q, _, M, rfl⟩, hdec⟩, ht⟩ := hp
+  obtain ⟨d, c, hc⟩ := isPoly_iff_exists_le_mul_add_one_pow.1 ht
   have := Fintype.ofFinite Q
   let _ : FinEnum κ := FinEnum.ofEquiv _ (Fintype.equivFin κ)
   let _ : FinEnum Q := FinEnum.ofEquiv _ (Fintype.equivFin Q)
@@ -94,8 +95,6 @@ theorem NP.manyOneReducible_circuitSAT {α : Type*} [UniqueEncoding (RawWord Boo
   have hmem : ⌜true⌝₂.toList ∈ (RawWord.toList <$> bs.map (encode (RawWord Bool))) ↔ true ∈ bs := by
     simp only [Multiset.fmap_def, Multiset.map_map, Function.comp_def, Multiset.mem_map,
       RawWord.toList_inj, UniqueEncoding.encode_inj, exists_eq_right]
-  have hle : t ⌜a⌝₂.length ≤ c * (⌜a⌝₂.length + 1) ^ d := by
-    simpa only [Nat.nsmul_eq_mul] using hc ⌜a⌝₂.length
-  exact hacc.symm.trans (hmem.symm.trans ((hcomp.mono hle le_rfl).mem_iff_circuitSAT))
+  exact hacc.symm.trans (hmem.symm.trans ((hcomp.mono (hc _) le_rfl).mem_iff_circuitSAT))
 
 end Complexity
