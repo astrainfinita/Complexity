@@ -16,6 +16,7 @@ public import Complexity.Classes.Reductions.Basic
 public import Complexity.Classes.StackMachine.TuringMachine
 public import Complexity.Classes.TreeFunctions.Composition
 public import Complexity.Classes.TreeFunctions.Decompile
+public import Complexity.Classes.TreeFunctions.EncodeTree
 public import Complexity.Classes.TreeFunctions.Fuel
 public import Complexity.Classes.TreeFunctions.Guard
 public import Complexity.Classes.TreeFunctions.ToTree

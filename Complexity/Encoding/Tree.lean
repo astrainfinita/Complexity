@@ -133,6 +133,13 @@ theorem size_encode_foldl_toTreeStep_le (xs : List Bool) (stack : List Tree) :
     rw [List.headD_cons]
     omega
 
+/-- The code of the prefix code of a tree is linear in the size of the tree. -/
+@[dominated] theorem size_encode_encodeTree_le (t : Tree) :
+    ⌜encodeTree t⌝ₜ.size ≤ 4 * t.size + 1 := by
+  have := size_encode_list_le (encodeTree t) 3 fun b _ => size_encode_bool_le b
+  rw [length_encodeTree] at this
+  omega
+
 end BitList
 
 end Complexity
