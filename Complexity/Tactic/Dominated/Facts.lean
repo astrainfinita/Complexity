@@ -45,6 +45,15 @@ attribute [dominated_expand] Tree.encode_self Tree.size_nil Tree.size_pair
 
 attribute [dominated] Tree.size_pos size_encode_bool_le Fin.isLt size_encode_finVector_fin_le
 
+/- `size_encode_option_some` is registered as a size fact about `⌜some a⌝ₜ.size`: `dominated_simp`
+normalizes a lookup in the list of a table, `v.toList[↑i]?`, to `some (v.get i)`
+(`FinVector.getElem?_toList_val`), while the code of an `Option` is unfolded only in the pointwise
+expansion (`encode_option_some` above), so outside the pointwise step, in upper bounds and degrees,
+the size of `some a` would not be read. As a size fact it is read there and in the pointwise step
+only: splitting, the traversal rules and the `Dominated` hypotheses still do not see through
+`some`. -/
+attribute [dominated] size_encode_option_some
+
 /- The traversal rules of `Asymptotics`. For each kind they are tried in this order: a maximum over
 a list of the elements that occur before a maximum over a list of dependent elements, then a sum
 over `List.finRange`, then a sum over a list of the elements that occur. -/

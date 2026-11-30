@@ -497,6 +497,11 @@ theorem exists_monotone (h : IsPoly s f) :
     fun m n hmn => Nat.mul_le_mul_left _ (Nat.pow_le_pow_left (Nat.succ_le_succ hmn) d),
     isPoly_iff_exists_le_mul_add_one_pow.2 ⟨d, C, fun _ => le_rfl⟩, h⟩
 
+/-- A function polynomial in the constant one is bounded. -/
+theorem dominated_one (h : IsPoly (fun _ => 1) f) : Dominated f fun _ => 1 :=
+  let ⟨_, h⟩ := h
+  h.trans (Dominated.const _)
+
 end IsPoly
 
 /-- A pointwise shifted power bound gives the corresponding asymptotic power bound. -/

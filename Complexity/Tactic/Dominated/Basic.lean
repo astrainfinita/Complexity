@@ -12,23 +12,25 @@ public import Complexity.Tactic.Dominated.Pointwise
 
 `dominated` proves `Dominated f g` when both sides are given, as left by `source_fun_prop` and
 `model_fun_prop`, whose default discharger it is, and `IsPoly s f`, that `f` is polynomial in the
-measure `s`. It never changes either side, and leaves the summands it cannot prove as goals. Every
-comparison is settled once per call. Both goals go through the same steps (`Target`); they differ in
-what splits without loss and in how parts combine: by degrees against a given right side, and by
-the closure rules of `IsPoly`, with no degree.
+measure `s`. It never changes either side, and leaves the summands it cannot prove as goals. The
+comparisons settled during a call are kept for the rest of it (`memo`). Both goals go through the
+same steps (`Target`); they differ in what splits without loss and in how parts combine: by degrees
+against a given right side, and by the closure rules of `IsPoly`, with no degree.
 
 ## Splitting
 
 The left side is normalized with `@[dominated_simp]`, and its sums and maxima are split; on an
 `IsPoly` goal also its products, constant powers and constants, which `IsPoly` splits without loss
 (but for a factor that can vanish). A difference is compared as stated when it is the target or a
-fact, and through its minuend otherwise. Each summand is tried in turn through a `Dominated`
-hypothesis, a genuine property of the source function matched reducibly, and on an `IsPoly` goal
-also a polynomial growth `IsPoly r T` applied in it; entry by entry by a rule registered with
-`@[dominated_traversal]`, such as for maxima over lists and sums over tables; by the pointwise
-step, against `g` or `s + 1`; and, against a power of degree at least 2 on the right or on an
-`IsPoly` goal, by cases on an `if`, and for its products and powers or, on an `IsPoly` goal,
-through an upper bound polynomial in turn (`viaBound`).
+fact, and through its minuend otherwise; where a complete proof is asked for, as after a fact, a
+difference whose minuend cannot be compared is compared as a whole. Each summand is tried in turn
+through a `Dominated` hypothesis, a genuine property of the source function matched reducibly, and
+on an `IsPoly` goal also a polynomial growth `IsPoly r T` applied in it; entry by entry by a rule
+registered with `@[dominated_traversal]`, such as for maxima over lists and sums over tables; by the
+pointwise step, against `g` or `s + 1`; and, against a power of degree at least 2 on the right or on
+an `IsPoly` goal, by cases on an `if`, and for its products and powers or, on an `IsPoly` goal,
+through an upper bound polynomial in turn (`viaBound`); against a positive constant, as an `IsPoly`
+goal in the constant one, that the summand is bounded (`viaConstant`).
 
 ## The pointwise step
 
@@ -55,7 +57,9 @@ Splitting sums and maxima loses nothing, but splitting a product, a power or a d
 is known about it as a whole, such as `x * y ≤ z` or `x ^ 2 ≤ y`. So when the rules alone fail, a
 second pass also bounds products, powers and differences as atoms are, and keeps the lower degree.
 An `if` whose condition depends only on the input is split losslessly by cases on the condition,
-which each part has as the property of its subtype input. A `match` on a pattern binds variables
+which each part has as the property of its subtype input; the `if`s on that condition are settled
+on each part, also those whose branches depend on a variable bound in the left side, as in the
+function of a `List.foldr`. A `match` on a pattern binds variables
 that degree synthesis cannot see: such a summand is still compared pointwise, with facts about the
 products and powers it depends on (`addPowerFacts`), a provisional treatment (plan W2); on an
 `IsPoly` goal it is compared pointwise only. See `degree`, `viaDegree` and `viaCases`.
@@ -74,8 +78,10 @@ proof terms, with the facts of the call in a reader context and the settled comp
 cache. The pointwise step `sizeOmega` plays the part of a discharger. -/
 
 /-- A simp context built when first used, once per call: building one costs about as much as a
-small comparison, and many calls need only some of them. A simp context holds no metavariables, so
-one built on a branch that is later backtracked stays valid. -/
+small comparison, and many calls need only some of them. A simp context holds no metavariables, and
+the auxiliary lemmas it refers to stay in the environment, which backtracking keeps (see the
+`MonadBacktrack` instance of `DominatedM`), so one built on a branch that is later backtracked stays
+valid. -/
 structure LazySimp where
   /-- The context, once built. -/
   ref : IO.Ref (Option Simp.Context)
@@ -93,7 +99,8 @@ def LazySimp.get (l : LazySimp) : MetaM Simp.Context := do
   l.ref.set (some c)
   return c
 
-/-- The facts and the list of one `dominated` call. -/
+/-- The facts and the list of one `dominated` call, and the settings of the comparisons being made
+within it. -/
 structure Context where
   /-- Statements `a ≤ b`, `a < b` or `a = b` to instantiate at matching terms in the pointwise
   step, by the term each is about: those given and those registered with `@[dominated]`. -/
@@ -113,27 +120,113 @@ structure Context where
   sizesUnfold : LazySimp
   /-- Numeral arithmetic used with `expand`, so that exponents such as `2 * 3` become literals. -/
   numerals : Simp.SimprocsArray
-  /-- Polynomial growths `IsPoly r T` among the hypotheses, read on `IsPoly` goals only: their
-  degree is unknown, so no given exponent can be compared with it. -/
+  /-- Polynomial growths `IsPoly r T` among the hypotheses, read on `IsPoly` goals only, among them
+  those a constant right side is compared as (`viaConstant`): their degree is unknown, so no given
+  exponent can be compared with it. -/
   polyFacts : Array Lean.Expr := #[]
   /-- Statements concluding `IsPoly r T`, registered with `@[dominated]` or in the list, by the
-  part `T a` each is about; read on `IsPoly` goals only. -/
+  part `T a` each is about; read on `IsPoly` goals only. Built at the start of a call for an
+  `IsPoly` goal; a `Dominated` goal builds it where a constant right side is compared as an
+  `IsPoly` goal (`viaConstant`). -/
   polyLemmas : DiscrTree Lean.Expr := {}
+  /-- The statements concluding `IsPoly r T` of the list, as given, from which `polyLemmas` is
+  built. -/
+  growths : Array Lean.Expr := #[]
   /-- The rules registered with `@[dominated_traversal]`. -/
   traversalRules : TraversalRules
-
-/-- Comparisons settled during one call, and the summands left to the user. -/
-structure State where
-  /-- Settled `Dominated` goals and positivity propositions: a proof, or `none` for a failure. -/
-  cache : Std.HashMap Lean.Expr (Option Lean.Expr) := {}
-  /-- Summands left as goals, by type. -/
-  left : Array (Lean.Expr × MVarId) := #[]
   /-- Whether the pointwise step adds the facts about products and powers, as for a `match` on a
-  pattern (`viaPowerFacts`). -/
+  pattern: set for the comparisons made within `viaPowerFacts`. -/
   nonlinear : Bool := false
 
-/-- The solver monad: one context and one cache per `dominated` call. -/
+/-- The provers whose results are kept. A failure is the failure of one prover: `proveBase`
+settles a comparison without facts, `prove` with all the rules. -/
+inductive Prover where
+  /-- `proveBase`, for the comparisons that `degree` and `viaFacts` settle by it alone. -/
+  | base
+  /-- `viaFacts`, for a difference that `split` compares as stated when a fact is about it. -/
+  | facts
+  /-- `prove`, and the positivity propositions. -/
+  | full
+  deriving BEq, Hashable
+
+/-- Results settled during a search, by key, with the keys being settled and those among them
+asked for again meanwhile: a table in the sense of tabled resolution, as in Lean's instance
+synthesis, and not one of the tables of a source function, which are `FinVector`s. -/
+structure Table (κ α : Type) [BEq κ] [Hashable κ] where
+  /-- The settled keys: a result, or `none` for a failure. -/
+  results : Std.HashMap κ (Option α) := {}
+  /-- Keys being settled. Asked for again within its own search, such a key fails there, so that
+  the search does not loop. -/
+  pending : Std.HashSet κ := {}
+  /-- The pending keys asked for again so far: what is found meanwhile may be due to them. -/
+  cut : Std.HashSet κ := {}
+
+/-- Settle `key` once by `k` in the table read by `get` and changed by `modify`. A settled result
+for which `again` holds is settled again. A key asked for again within its own search fails there.
+A result for which `underCut` holds is not kept when it is found while a pending key is cut, since
+it may hold only because of the cut; nor is a result for which `keep` fails. The key stops being
+pending or cut when `k` ends, normally, by a failure or by an exception. -/
+def Table.settle {m : Type → Type} {κ α : Type} [BEq κ] [Hashable κ] [Monad m] [MonadFinally m]
+    (get : m (Table κ α)) (modify : (Table κ α → Table κ α) → m Unit) (key : κ)
+    (k : m (Option α)) (again : Option α → Bool := fun _ => false)
+    (underCut : Option α → Bool := Option.isNone) (keep : Option α → Bool := fun _ => true) :
+    m (Option α) := do
+  if let some r := (← get).results[key]? then
+    unless again r do return r
+  if (← get).pending.contains key then
+    modify fun t => { t with cut := t.cut.insert key }
+    return none
+  modify fun t => { t with pending := t.pending.insert key }
+  let r ← try k
+    finally modify fun t => { t with pending := t.pending.erase key, cut := t.cut.erase key }
+  unless !keep r || (underCut r && !(← get).cut.isEmpty) do
+    modify fun t => { t with results := t.results.insert key r }
+  return r
+
+/-- Comparisons settled during one call, each by one prover, those being settled, the degrees of the
+run of degree synthesis in progress, and the summands left to the user. Backtracking leaves it as it
+is (see the `MonadBacktrack` instance). -/
+structure State where
+  /-- `Dominated` and `IsPoly` goals and positivity propositions settled or being settled, each
+  with its prover, kept by `memo` alone: a proof, or `none` for a failure of that prover. -/
+  proofs : Table (Prover × Lean.Expr) Lean.Expr := {}
+  /-- The degrees settled in the run of degree synthesis in progress, by term: they depend on the
+  base, the input variable and the facts of that run, so each run has its own (`withOwnDegrees`). -/
+  degrees : Table Lean.Expr (Nat × Lean.Expr) := {}
+  /-- Summands left as goals, by type. -/
+  left : Array (Lean.Expr × MVarId) := #[]
+
+/-- The solver monad: the context and the state of one `dominated` call. -/
 abbrev DominatedM := ReaderT Context (StateRefT State TacticM)
+
+/-- What backtracking restores: the state of Lean, that is the metavariable assignments, the goals
+and the messages. The environment, with the checks of its declarations, is kept, since a proof in
+the cache may use auxiliary theorems added meanwhile, such as those `omega` adds. The solver state
+(`State`) is not changed by backtracking:
+* the results of `proofs` are settled comparisons, which hold on any branch: a kept proof has no
+  metavariables and is valid in the kept environment, and a failure is a failure on any branch.
+* `left` is written only at the top level, outside any backtracking point (`proveOrLeave`).
+* the pending and cut goals of `proofs` are kept by `memo` along the stack of its calls
+  (`Table.settle`): a goal stops being pending or cut when its proof ends, normally, by a failure
+  or by an exception. A goal cut on a failed branch thus stays cut until its own proof ends, and the
+  failures found meanwhile are not kept.
+* `degrees` holds only within one run of degree synthesis, which has its own (`withOwnDegrees`);
+  within the run its pending and cut terms are kept by `degree` as for `proofs`. -/
+instance : MonadBacktrack Tactic.SavedState DominatedM where
+  saveState := Tactic.saveState
+  restoreState s := do
+    -- Both are put back as `Core.SavedState.restore` sets them: `setEnv` would also empty the
+    -- caches of `MetaM`, such as those of instances and definitional equality.
+    let core ← getThe Core.State
+    s.restore
+    modifyThe Core.State fun st => { st with env := core.env, snapshotTasks := core.snapshotTasks }
+
+/-- Run `k`, a run of degree synthesis, with degrees of its own (`State.degrees`): it starts with
+none, and those of a run in progress around it are put back when it ends. -/
+def withOwnDegrees {α : Type} (k : DominatedM α) : DominatedM α := do
+  let around := (← get).degrees
+  modify fun s => { s with degrees := {} }
+  try k finally modify fun s => { s with degrees := around }
 
 /-- Unfold the type abbreviations in `e`, such as `CNF ℕ` to `List (CNF.Clause ℕ)`. -/
 partial def unfoldTypeAbbrevs (env : Environment) (e : Lean.Expr) : Lean.Expr :=
@@ -145,50 +238,51 @@ partial def unfoldTypeAbbrevs (env : Environment) (e : Lean.Expr) : Lean.Expr :=
     some (unfoldTypeAbbrevs env ((info.value.instantiateLevelParams info.levelParams us).beta
       t.getAppArgs))
 
-/-- Settle `p` once per call, up to type abbreviations: a lemma about an underlying type, such as
-one about `List α` used at `CNF ℕ`, reaches the same comparisons. A proof that still has
-metavariables is not kept, since a later backtracking step could unassign them. -/
-def memo (p : Lean.Expr) (k : DominatedM (Option Lean.Expr)) : DominatedM (Option Lean.Expr) := do
+/-- Settle `p` by `prover` once per call, up to type abbreviations: a lemma about an underlying
+type, such as one about `List α` used at `CNF ℕ`, reaches the same comparisons. The results are
+kept by prover: a failure of `proveBase`, which uses no facts, leaves `prove` free to settle the
+same comparison with a fact. A proof that still has metavariables is not kept, since a later
+backtracking step could unassign them; the comparisons settled on a branch that is backtracked stay
+settled (see the `MonadBacktrack` instance). A goal asked of the same prover again within its own
+proof fails there (`Table.settle`), so that facts bounding each other do not loop; a failure found
+while such a goal is cut is not kept, since it may hold only because of the cut. Only `memo`
+changes `State.proofs`: a goal is pending from the start of its proof, and stops being pending or
+cut when its proof ends, normally, by a failure or by an exception. -/
+def memo (prover : Prover) (p : Lean.Expr) (k : DominatedM (Option Lean.Expr)) :
+    DominatedM (Option Lean.Expr) := do
   let p ← instantiateMVars p
-  let key := unfoldTypeAbbrevs (← getEnv) p
-  -- The proof is stated at `p`, so assembling proofs never rechecks definitional equality.
-  if let some r := (← get).cache[key]? then
+  let nonlinear := (← read).nonlinear
+  let r ← Table.settle (return (← get).proofs)
+    (fun f => modify fun s => { s with proofs := f s.proofs })
+    (prover, unfoldTypeAbbrevs (← getEnv) p)
+    (do
+      let some proof ← k | return none
+      return some (← instantiateMVars proof))
     -- A failure settled without the facts about products and powers is tried again with them.
-    if r.isSome || !(← get).nonlinear then return ← r.mapM (mkExpectedTypeHint · p)
-  let r ← match ← k with
-    | some proof => pure (some (← mkExpectedTypeHint (← instantiateMVars proof) p))
-    | none => pure none
-  unless r.any (·.hasMVar) do modify fun s => { s with cache := s.cache.insert key r }
-  return r
-
-/-- Run a rule; an exception counts as a failure and leaves no trace. -/
-def attempt (k : DominatedM (Option Lean.Expr)) : DominatedM (Option Lean.Expr) := do
-  let saved ← show TacticM _ from saveState
-  try k catch _ =>
-    saved.restore
-    return none
+    (again := fun r => r.isNone && nonlinear)
+    (keep := fun r => !r.any fun proof => proof.hasMVar || p.hasMVar)
+  -- The proof is stated at `p`, so assembling proofs never rechecks definitional equality.
+  r.mapM (mkExpectedTypeHint · p)
 
 /-- Run `tac` on `goal`; keep its assignments only if it closes the goal. -/
 def closes (goal : MVarId) (tac : TacticM Unit) : TacticM Bool := do
-  let saved ← saveState
   let goals ← getGoals
   try
-    setGoals [goal]
-    tac
-    if (← getGoals).isEmpty then
+    commitWhen do
+      setGoals [goal]
+      tac
+      unless (← getGoals).isEmpty do return false
       setGoals goals
       return true
-  catch _ => pure ()
-  saved.restore
-  return false
+  catch _ => return false
 
 /-- Prove `type` by applying `rule` reducibly and settling each new goal with `prove`. -/
 def viaRule (rule : Name) (type : Lean.Expr)
     (prove : Lean.Expr → DominatedM (Option Lean.Expr)) : DominatedM (Option Lean.Expr) :=
-  attempt do
+  commitWhenSomeNoEx? do
     let goal ← mkFreshExprSyntheticOpaqueMVar type
     for sub in ← withReducible (goal.mvarId!.apply (← mkConstWithFreshMVarLevels rule)) do
-      let some proof ← prove (← instantiateMVars (← sub.getType)) | throwError "no proof"
+      let some proof ← prove (← instantiateMVars (← sub.getType)) | return none
       sub.assign proof
     return some (← instantiateMVars goal)
 
@@ -222,10 +316,10 @@ partial def abstractRightMaxima (goal : MVarId) : MetaM MVarId := goal.withConte
   abstractRightMaxima g
 
 /-- Close one case of the pointwise step by `omega` with the size facts, and the facts about
-products and powers when `nonlinear`, expanding the encoded sizes that splitting has exposed. The
-maxima of the right side are bounded variables for `omega` (`abstractRightMaxima`). -/
+products and powers when the context sets `nonlinear`, expanding the encoded sizes that splitting
+has exposed. The maxima of the right side are bounded variables for `omega`
+(`abstractRightMaxima`). -/
 def closeCase (outer : FVarIdSet) (goal : MVarId) : DominatedM Bool := do
-  let nonlinear := (← get).nonlinear
   let ctx ← read
   -- `omega` takes a term under metadata, as the alternatives of a `match` carry, for an atom.
   let goal ← goal.replaceTargetDefEq (eraseMData (← instantiateMVars (← goal.getType)))
@@ -234,7 +328,7 @@ def closeCase (outer : FVarIdSet) (goal : MVarId) : DominatedM Bool := do
     let some g ← simpOwn outer (← ctx.expand.get)
         (← addSizeFacts outer ctx.statements ctx.premises goal) ctx.numerals
       | setGoals []
-    setGoals [← if nonlinear then addPowerFacts g else pure g]
+    setGoals [← if ctx.nonlinear then addPowerFacts g else pure g]
     Omega.omegaDefault
 
 /-- The pointwise step: prove `goal : ∀ x, p x` by destructuring `x`, splitting its cases,
@@ -264,12 +358,9 @@ def bySizeOmega (f : Lean.Expr) (p : Lean.Expr → MetaM Lean.Expr) :
     DominatedM (Option Lean.Expr) := do
   let type ← withLocalDeclD `x (← domainOf f) fun x => do mkForallFVars #[x] (← p x)
   let h ← mkFreshExprSyntheticOpaqueMVar type
-  let saved ← show TacticM _ from saveState
-  try
-    if ← sizeOmega h.mvarId! then return some h
-  catch _ => pure ()
-  saved.restore
-  return none
+  commitWhenSomeNoEx? do
+    unless ← sizeOmega h.mvarId! do return none
+    return some h
 
 /-- `Dominated f g` pointwise, with the hidden coefficient `2 ^ 40`. -/
 def pointwise (f g : Lean.Expr) : DominatedM (Option Lean.Expr) := do
@@ -297,7 +388,7 @@ private partial def positiveByForm? (e : Lean.Expr) : MetaM (Option Lean.Expr) :
 def positive (g : Lean.Expr) : DominatedM (Option Lean.Expr) := do
   let p ← withLocalDeclD `x (← domainOf g) fun x => do
     mkForallFVars #[x] (← mkAppM ``LT.lt #[mkNatLit 0, (mkApp g x).headBeta])
-  memo p do
+  memo .full p do
     for decl in ← getLCtx do
       if !decl.isImplementationDetail && (← withReducible (isDefEq decl.type p)) then
         return some decl.toExpr
@@ -364,9 +455,37 @@ def upperBound (t h : Lean.Expr) : TacticM (Option (Lean.Expr × Lean.Expr)) := 
   let some h' ← omegaAbstracted (← mkAppM ``LE.le #[t, u]) #[(leTy, le)] | return none
   return some (u, h')
 
+/-- Whether `t` is an `if` on the condition `c`. -/
+def isIfOn (c t : Lean.Expr) : Bool :=
+  (t.isAppOfArity ``ite 5 || t.isAppOfArity ``dite 5) && t.getAppArgs[1]! == c
+
+/-- `e` with each `if` on the condition `c` replaced by one of its branches: the first one when
+`holds`, the second one otherwise; `hy` is the proof of `c`, or of its negation, that the branch of
+an `if` binding one is applied to. -/
+partial def chooseBranches (c hy : Lean.Expr) (holds : Bool) (e : Lean.Expr) : Lean.Expr :=
+  e.replace fun t =>
+    if isIfOn c t then
+      let branch := t.getAppArgs[if holds then 3 else 4]!
+      some (chooseBranches c hy holds
+        (if t.isAppOf ``dite then (mkApp branch hy).headBeta else branch))
+    else none
+
+/-- `e` with the decidability instance `inst` of the `if`s on the condition `c` replaced by `d`. -/
+partial def replaceIfInstance (c inst d : Lean.Expr) (e : Lean.Expr) : Lean.Expr :=
+  e.replace fun t =>
+    if isIfOn c t && t.getAppArgs[2]! == inst then
+      some (mkAppN t.getAppFn ((t.getAppArgs.map (replaceIfInstance c inst d)).set! 2 d))
+    else none
+
 /-- On the inputs where the condition `p` holds (or fails, when not `holds`), the left side `f`
-with the `if`s on `p` settled: `fun y => f y.1` and an equation to it. -/
-def settleCases (f p : Lean.Expr) (holds : Bool) : MetaM (Lean.Expr × Lean.Expr) := do
+with the `if`s on `p` settled: `fun y => f y.1` and an equation to it. There the decision of `p` is
+known: the decidability instance of each `if` on `p` equals `isTrue` (or `isFalse`) of the property
+of the subtype input, and once replaced by it the `if` reduces to its branch by definition. The
+instance is replaced in every `if` on `p` at once, also under a binder of the body, as in the
+function of a `List.foldr`, and in the types that depend on such an `if`; its other occurrences are
+left alone. There is no result when the replacement does not type check, as when a proof depends on
+the `if`, or when an instance depends on a variable bound in the body. -/
+def settleCases (f p : Lean.Expr) (holds : Bool) : MetaM (Option (Lean.Expr × Lean.Expr)) := do
   let α ← domainOf f
   let pred ← if holds then pure p else withLocalDeclD `x α fun x => do
     mkLambdaFVars #[x] (mkNot (mkApp p x).headBeta)
@@ -374,23 +493,24 @@ def settleCases (f p : Lean.Expr) (holds : Bool) : MetaM (Lean.Expr × Lean.Expr
     let val ← mkAppM ``Subtype.val #[y]
     let hy ← mkAppM ``Subtype.property #[y]
     let c := (mkApp p val).headBeta
+    let known ← mkAppOptM (if holds then ``Decidable.isTrue else ``Decidable.isFalse) #[c, hy]
     let body := (mkApp f val).headBeta
     let mut cur := body
     let mut eq ← mkEqRefl body
-    -- Settle the `if`s on the condition, one at a time.
+    -- Replace the instances of the `if`s on the condition, one at a time.
     repeat
-      let some t := cur.find? fun t => (t.isAppOfArity ``ite 5 || t.isAppOfArity ``dite 5) &&
-          t.getAppArgs[1]! == c | break
-      let args := t.getAppArgs
-      let rule := if t.isAppOfArity ``ite 5 then
-          (if holds then ``ite_eq_left else ``ite_eq_right)
-        else (if holds then ``dite_eq_left else ``dite_eq_right)
-      let h ← mkAppOptM rule #[c, args[2]!, hy, args[0]!, args[3]!, args[4]!]
-      let abst ← kabstract cur t
-      let motive := Lean.mkLambda `z .default args[0]! abst
-      eq ← mkEqTrans eq (← mkCongrArg motive h)
-      cur := abst.instantiate1 (← inferType h).appArg!
-    return (← mkLambdaFVars #[y] cur, ← mkFunExt (← mkLambdaFVars #[y] eq))
+      let some t := cur.find? fun t => isIfOn c t && t.getAppArgs[2]! != known | break
+      let inst := t.getAppArgs[2]!
+      if inst.hasLooseBVars then return none
+      let motive ← withLocalDeclD `d (mkApp (mkConst ``Decidable) c) fun d => do
+        mkLambdaFVars #[d] (replaceIfInstance c inst d cur)
+      unless ← isTypeCorrect motive do return none
+      eq ← mkEqTrans eq (← mkCongrArg motive (← mkAppM ``Subsingleton.elim #[inst, known]))
+      cur := replaceIfInstance c inst known cur
+    -- With the known instance, each `if` computes to its branch.
+    let settled := chooseBranches c hy holds cur
+    eq ← mkExpectedTypeHint eq (← mkEq body settled)
+    return some (← mkLambdaFVars #[y] settled, ← mkFunExt (← mkLambdaFVars #[y] eq))
 
 /-- The comparisons about the term `t`, with `x` standing for the input: the conjuncts of the
 property of a subtype input, and the given and registered statements instantiated at `t`. -/
@@ -441,128 +561,147 @@ Splitting a product, a power or a difference loses what is known about it as a w
 `x * y ≤ z` or `x ^ 2 ≤ y`. In the `thorough` pass these are also bounded as atoms are, first, and
 the lower degree is kept; degree 1 is the least for a term with an atom, so the parts are then not
 read. That pass also tries every upper bound instead of the first one. The degree found is not
-always the least: degrees are integers, and one base is used throughout. -/
+always the least: degrees are integers, and one base is used throughout.
+
+The degree of a term is kept for the rest of a run of degree synthesis (`State.degrees`), unless it
+is found while a term is cut; a term asked for again within its own upper bound has no degree
+there, so that facts and statements bounding each other do not loop. -/
 partial def degree (outer : LocalContext × LocalInstances) (projected : Std.HashSet Lean.Expr)
-    (thorough : Bool) (x S hS t : Lean.Expr) :
-    DominatedM (Option (Nat × Lean.Expr)) := do
-  -- Pointwise comparisons run without `x` in scope, so their auxiliary proofs do not capture it.
-  let outside {β : Type} (k : DominatedM β) : DominatedM β := withLCtx outer.1 outer.2 k
-  let Sx := (mkApp S x).headBeta
-  let fn (e : Lean.Expr) : MetaM Lean.Expr := mkLambdaFVars #[x] e
-  let powFn (d : Nat) : MetaM Lean.Expr := do fn (← mkAppM ``HPow.hPow #[Sx, mkNatLit d])
-  let lift (p : Lean.Expr) (d e : Nat) : MetaM Lean.Expr := do
-    if d == e then return p
-    mkAppM ``Dominated.mono_pow
-      #[p, ← mkDecideProof (← mkAppM ``LE.le #[mkNatLit d, mkNatLit e]), hS]
-  let hinted (p : Lean.Expr) (t : Lean.Expr) (d : Nat) : MetaM Lean.Expr := do
-    mkExpectedTypeHint p (← mkAppM ``Dominated #[← fn t, ← powFn d])
-  let lower (a b : Option (Nat × Lean.Expr)) : Option (Nat × Lean.Expr) :=
-    match a, b with
-    | some (d, p), some (e, q) => if e < d then some (e, q) else some (d, p)
-    | some r, none => some r
-    | none, r => r
-  let sub := degree outer projected thorough x S hS
-  if t.nat?.isSome then
-    let hpos ← fn (← mkAppOptM ``Nat.pow_pos #[none, mkNatLit 0, mkApp hS x])
-    return some (0, ← mkAppM ``Dominated.const_of_pos #[t, hpos])
-  let two (a b : Lean.Expr) := do
-    let some (da, pa) ← sub a | return none
-    let some (db, pb) ← sub b | return none
-    return some (da, pa, db, pb)
-  if t.isAppOfArity ``HAdd.hAdd 6 || t.isAppOfArity ``Max.max 4 then
-    let (a, b) := if t.isAppOfArity ``HAdd.hAdd 6 then (t.getAppArgs[4]!, t.appArg!)
-      else (t.appFn!.appArg!, t.appArg!)
-    let some (da, pa, db, pb) ← two a b | return none
-    let d := max da db
-    let rule := if t.isAppOfArity ``HAdd.hAdd 6 then ``Dominated.add_same else ``Dominated.max_same
-    return some (d, ← hinted (← mkAppM rule #[← lift pa da d, ← lift pb db d]) t d)
-  -- `t` bounded as a whole: degree 1 by a linear comparison, or the degree of an upper bound.
-  let bound (atomic : Bool) : DominatedM (Option (Nat × Lean.Expr)) := do
-    let atom ← fn t
-    -- An atom of the base's linear form has degree 1, read off without the pointwise step.
-    if let some k := termwiseCoefficient t Sx then
-      if let some h ← omegaAbstracted
-          (← mkAppM ``LE.le #[t, ← mkAppM ``HMul.hMul #[mkNatLit k, Sx]])
-          #[(← mkAppM ``LT.lt #[mkNatLit 0, Sx], mkApp hS x)] then
-        let p ← mkAppM ``Dominated.of_le_mul #[mkNatLit k, ← fn h]
+    (thorough : Bool) (x S hS t : Lean.Expr) : DominatedM (Option (Nat × Lean.Expr)) :=
+  -- A degree found while a term is cut may not be the least, so no result is kept then.
+  Table.settle (return (← get).degrees) (fun f => modify fun s => { s with degrees := f s.degrees })
+    t (underCut := fun _ => true) do
+    -- Pointwise comparisons run without `x` in scope, so their auxiliary proofs do not capture it.
+    let outside {β : Type} (k : DominatedM β) : DominatedM β := withLCtx outer.1 outer.2 k
+    let Sx := (mkApp S x).headBeta
+    let fn (e : Lean.Expr) : MetaM Lean.Expr := mkLambdaFVars #[x] e
+    let powFn (d : Nat) : MetaM Lean.Expr := do fn (← mkAppM ``HPow.hPow #[Sx, mkNatLit d])
+    let lift (p : Lean.Expr) (d e : Nat) : MetaM Lean.Expr := do
+      if d == e then return p
+      mkAppM ``Dominated.mono_pow
+        #[p, ← mkDecideProof (← mkAppM ``LE.le #[mkNatLit d, mkNatLit e]), hS]
+    let hinted (p : Lean.Expr) (t : Lean.Expr) (d : Nat) : MetaM Lean.Expr := do
+      mkExpectedTypeHint p (← mkAppM ``Dominated #[← fn t, ← powFn d])
+    let lower (a b : Option (Nat × Lean.Expr)) : Option (Nat × Lean.Expr) :=
+      match a, b with
+      | some (d, p), some (e, q) => if e < d then some (e, q) else some (d, p)
+      | some r, none => some r
+      | none, r => r
+    let sub := degree outer projected thorough x S hS
+    if t.nat?.isSome then
+      let hpos ← fn (← mkAppOptM ``Nat.pow_pos #[none, mkNatLit 0, mkApp hS x])
+      return some (0, ← mkAppM ``Dominated.const_of_pos #[t, hpos])
+    let two (a b : Lean.Expr) := do
+      let some (da, pa) ← sub a | return none
+      let some (db, pb) ← sub b | return none
+      return some (da, pa, db, pb)
+    if t.isAppOfArity ``HAdd.hAdd 6 || t.isAppOfArity ``Max.max 4 then
+      let (a, b) := if t.isAppOfArity ``HAdd.hAdd 6 then (t.getAppArgs[4]!, t.appArg!)
+        else (t.appFn!.appArg!, t.appArg!)
+      let some (da, pa, db, pb) ← two a b | return none
+      let d := max da db
+      let rule :=
+        if t.isAppOfArity ``HAdd.hAdd 6 then ``Dominated.add_same else ``Dominated.max_same
+      return some (d, ← hinted (← mkAppM rule #[← lift pa da d, ← lift pb db d]) t d)
+    -- `t` bounded as a whole: degree 1 by a linear comparison, or the degree of an upper bound.
+    let bound (atomic : Bool) : DominatedM (Option (Nat × Lean.Expr)) := do
+      let atom ← fn t
+      -- An atom of the base's linear form has degree 1, read off without the pointwise step.
+      if let some k := termwiseCoefficient t Sx then
+        if let some h ← omegaAbstracted
+            (← mkAppM ``LE.le #[t, ← mkAppM ``HMul.hMul #[mkNatLit k, Sx]])
+            #[(← mkAppM ``LT.lt #[mkNatLit 0, Sx], mkApp hS x)] then
+          let p ← mkAppM ``Dominated.of_le_mul #[mkNatLit k, ← fn h]
+          return some (1, ← hinted (← mkAppM ``Dominated.le_pow #[p, ← mkDecideProof
+            (← mkAppM ``LT.lt #[mkNatLit 0, mkNatLit 1])]) t 1)
+      -- Otherwise degree 1 by a pointwise linear comparison.
+      if let some p ← outside (memo .base (← mkAppM ``Dominated #[atom, S])
+          (commitWhenSomeNoEx? (proveBase atom S))) then
         return some (1, ← hinted (← mkAppM ``Dominated.le_pow #[p, ← mkDecideProof
           (← mkAppM ``LT.lt #[mkNatLit 0, mkNatLit 1])]) t 1)
-    -- Otherwise degree 1 by a pointwise linear comparison.
-    if let some p ← outside (memo (← mkAppM ``Dominated #[atom, S]) (attempt (proveBase atom S)))
-    then
-      return some (1, ← hinted (← mkAppM ``Dominated.le_pow #[p, ← mkDecideProof
-        (← mkAppM ``LT.lt #[mkNatLit 0, mkNatLit 1])]) t 1)
-    let mut best : Option (Nat × Lean.Expr) := none
-    -- A `Dominated` hypothesis about the term, of some degree.
-    for (h, type) in (← read).facts do
-      unless ← withReducible (isDefEq type.appFn!.appArg! atom) do continue
-      let some (d, po) ← sub (mkApp type.appArg! x).headBeta | continue
-      best := lower best (some (d, ← hinted (← mkAppM ``Dominated.trans #[h, po]) t d))
-      unless thorough do return best
-    -- An upper bound from a comparison, of some degree.
-    for h in ← comparisonsAbout x t do
-      let some (u, le) ← upperBound t h | continue
-      let some (d, po) ← sub u | continue
-      let p ← mkAppM ``Dominated.trans #[← mkAppM ``Dominated.of_le #[← fn le], po]
-      best := lower best (some (d, ← hinted p t d))
-      unless thorough do return best
-    -- An atom read through the definitions of the list.
-    if atomic then
-      let (r, _) ← simp t (← (← read).sizesUnfold.get)
-      if r.expr != t then
-        let eq ← r.getProof
-        if let some (d, po) ← sub r.expr then
-          let p ← mkAppM ``Dominated.trans
-            #[← mkAppM ``Dominated.of_le #[← fn (← mkAppM ``Nat.le_of_eq #[eq])], po]
-          best := lower best (some (d, ← hinted p t d))
-    return best
-  -- Products, powers and differences: by their rule, and in the thorough pass also as a whole.
-  let composed? : Option (DominatedM (Option (Nat × Lean.Expr))) ←
-    if t.isAppOfArity ``HMul.hMul 6 then
-      pure (some do
-        let some (da, pa, db, pb) ← two t.getAppArgs[4]! t.appArg! | pure none
-        let p ← mkAppM ``Dominated.mul #[pa, pb]
-        let h ← fn (← mkAppM ``Eq.ge #[← mkAppM ``Nat.pow_add #[Sx, mkNatLit da, mkNatLit db]])
-        pure (some (da + db, ← hinted (← mkAppM ``Dominated.mono #[p, h]) t (da + db))))
-    else if t.isAppOfArity ``HPow.hPow 6 then do
-      match ← (evalNat t.appArg!).run with
-      | some n => pure (some do
+      let mut best : Option (Nat × Lean.Expr) := none
+      -- A `Dominated` hypothesis about the term, of some degree.
+      for (h, type) in (← read).facts do
+        unless ← withReducible (isDefEq type.appFn!.appArg! atom) do continue
+        let some (d, po) ← sub (mkApp type.appArg! x).headBeta | continue
+        best := lower best (some (d, ← hinted (← mkAppM ``Dominated.trans #[h, po]) t d))
+        unless thorough do return best
+      -- An upper bound from a comparison, of some degree.
+      for h in ← comparisonsAbout x t do
+        let some (u, le) ← upperBound t h | continue
+        let some (d, po) ← sub u | continue
+        let p ← mkAppM ``Dominated.trans #[← mkAppM ``Dominated.of_le #[← fn le], po]
+        best := lower best (some (d, ← hinted p t d))
+        unless thorough do return best
+      -- An atom read through the definitions of the list.
+      if atomic then
+        let (r, _) ← simp t (← (← read).sizesUnfold.get)
+        if r.expr != t then
+          let eq ← r.getProof
+          if let some (d, po) ← sub r.expr then
+            let p ← mkAppM ``Dominated.trans
+              #[← mkAppM ``Dominated.of_le #[← fn (← mkAppM ``Nat.le_of_eq #[eq])], po]
+            best := lower best (some (d, ← hinted p t d))
+      return best
+    -- Products, powers and differences: by their rule, and in the thorough pass also as a whole.
+    let composed? : Option (DominatedM (Option (Nat × Lean.Expr))) ←
+      if t.isAppOfArity ``HMul.hMul 6 then
+        pure (some do
+          let some (da, pa, db, pb) ← two t.getAppArgs[4]! t.appArg! | pure none
+          let p ← mkAppM ``Dominated.mul #[pa, pb]
+          let h ← fn (← mkAppM ``Eq.ge #[← mkAppM ``Nat.pow_add #[Sx, mkNatLit da, mkNatLit db]])
+          pure (some (da + db, ← hinted (← mkAppM ``Dominated.mono #[p, h]) t (da + db))))
+      else if t.isAppOfArity ``HPow.hPow 6 then do
+        match ← (evalNat t.appArg!).run with
+        | some n => pure (some do
+            let some (da, pa) ← sub t.getAppArgs[4]! | pure none
+            let p ← mkAppM ``Dominated.pow #[pa, mkNatLit n]
+            let h ← fn (← mkAppM ``Eq.ge #[← mkAppM ``Nat.pow_mul #[Sx, mkNatLit da, mkNatLit n]])
+            pure (some (da * n, ← hinted (← mkAppM ``Dominated.mono #[p, h]) t (da * n))))
+        | none => pure none
+      else if t.isAppOfArity ``HSub.hSub 6 then
+        pure (some do
           let some (da, pa) ← sub t.getAppArgs[4]! | pure none
-          let p ← mkAppM ``Dominated.pow #[pa, mkNatLit n]
-          let h ← fn (← mkAppM ``Eq.ge #[← mkAppM ``Nat.pow_mul #[Sx, mkNatLit da, mkNatLit n]])
-          pure (some (da * n, ← hinted (← mkAppM ``Dominated.mono #[p, h]) t (da * n))))
-      | none => pure none
-    else if t.isAppOfArity ``HSub.hSub 6 then
-      pure (some do
-        let some (da, pa) ← sub t.getAppArgs[4]! | pure none
-        pure (some (da, ← hinted (← mkAppM ``Dominated.sub_left #[pa, ← fn t.appArg!]) t da)))
-    else pure none
-  if let some composed := composed? then
-    unless thorough do return ← composed
-    -- A whole bound of degree 1 is the least possible, so the parts need not be read.
-    let whole ← bound false
-    if whole.any (·.1 ≤ 1) then return whole
-    return lower (← composed) whole
-  -- The size of a structure whose projections occur: read through its projections.
-  if let some (u, eq) ← fieldSizes? projected t then
-    if let some (d, po) ← sub u then
-      let p ← mkAppM ``Dominated.trans
-        #[← mkAppM ``Dominated.of_le #[← fn (← mkAppM ``Nat.le_of_eq #[eq])], po]
-      return some (d, ← hinted p t d)
-  bound true
+          pure (some (da, ← hinted (← mkAppM ``Dominated.sub_left #[pa, ← fn t.appArg!]) t da)))
+      else pure none
+    if let some composed := composed? then
+      unless thorough do return ← composed
+      -- A whole bound of degree 1 is the least possible, so the parts need not be read.
+      let whole ← bound false
+      if whole.any (·.1 ≤ 1) then return whole
+      return lower (← composed) whole
+    -- The size of a structure whose projections occur: read through its projections.
+    if let some (u, eq) ← fieldSizes? projected t then
+      if let some (d, po) ← sub u then
+        let p ← mkAppM ``Dominated.trans
+          #[← mkAppM ``Dominated.of_le #[← fn (← mkAppM ``Nat.le_of_eq #[eq])], po]
+        return some (d, ← hinted p t d)
+    bound true
 
-/-- Whether the body of `f` matches on a pattern (a `match`, `casesOn` or recursor), whose variables
-degree synthesis cannot see. -/
+/-- Whether `e` matches on a pattern (a `match`, `casesOn` or recursor) outside the conditions of
+its `if`s. -/
+partial def hasPatternMatch (env : Environment) (e : Lean.Expr) : Bool :=
+  (e.findExt? fun t =>
+    if t.getAppFn.constName?.any fun n =>
+        isCasesOnRecursor env n || isRecCore env n || isMatcherCore env n then
+      .found
+    else if t.isAppOfArity ``ite 5 || t.isAppOfArity ``dite 5 then
+      -- Only the branches count. A branch of a `dite` binds a proof of the condition, whose type
+      -- is the condition again: its body is read.
+      let branch (b : Lean.Expr) := if t.isAppOf ``dite && b.isLambda then b.bindingBody! else b
+      if t.getAppArgs[3:].any (hasPatternMatch env <| branch ·) then .found else .done
+    else .visit).isSome
+
+/-- Whether the body of `f` matches on a pattern, whose variables degree synthesis cannot see. A
+`match` in the condition of an `if` is not counted: its variables do not occur in the branches,
+and the `if` is settled by cases on its condition (`viaCases`) or bounded as a whole. -/
 def matchesPattern (f : Lean.Expr) : MetaM Bool := do
-  withLocalDeclD `x (← domainOf f) fun x => do
-    let body := (mkApp f x).headBeta
-    let env ← getEnv
-    return (body.find? fun e =>
-      (e.getAppFn.constName?.any fun n => n.isStr && (n.getString! == "casesOn" ||
-        n.getString! == "rec" || (Lean.Meta.Match.Extension.getMatcherInfo? env n).isSome))).isSome
+  withLocalDeclD `x (← domainOf f) fun x =>
+    return hasPatternMatch (← getEnv) (mkApp f x).headBeta
 
 /-- The condition of an `if` in the body of `f` that depends only on the input, not on variables
-bound in the body, as a predicate on the input. -/
+bound in the body, as a predicate on the input. Its branches may depend on such variables, as in
+the function of a `List.foldr`: `settleCases` settles the `if` there too. -/
 def conditionOf? (f : Lean.Expr) : MetaM (Option Lean.Expr) := do
   withLocalDeclD `x (← domainOf f) fun x => do
     let some t := (mkApp f x).headBeta.find? fun t =>
@@ -634,14 +773,9 @@ def viaDegree (f g : Lean.Expr) : DominatedM (Option Lean.Expr) := do
       for (base, e) in candidates do
         let S ← mkLambdaFVars #[x] base
         let some hS ← withLCtx outer.1 outer.2 (positive S) | continue
-        let saved ← show TacticM _ from saveState
-        let run : DominatedM (Option (Nat × Lean.Expr)) :=
-          withReader (fun c => { c with facts := c.facts ++ composedFacts })
-            (degree outer projected thorough x S hS body)
-        let res ← try run catch _ => do
-          saved.restore
-          pure none
-        let some (d, p) := res | continue
+        let some (d, p) ← withOwnDegrees <| commitWhenSomeNoEx? <| withReader
+            (fun c => { c with facts := c.facts ++ composedFacts })
+            (degree outer projected thorough x S hS body) | continue
         if d > e then continue
         let p ← (do
           if d == e then return p
@@ -654,7 +788,7 @@ def viaDegree (f g : Lean.Expr) : DominatedM (Option Lean.Expr) := do
           q? := some (← mkAppM ``Dominated.of_le #[← mkLambdaFVars #[x] (← mkAppM ``Nat.le_of_eq
             #[← mkAppM ``Nat.pow_one #[base]])])
         else
-          q? ← withLCtx outer.1 outer.2 (attempt (proveBase Se g))
+          q? ← withLCtx outer.1 outer.2 (commitWhenSomeNoEx? (proveBase Se g))
         let some q := q? | continue
         let h ← instantiateMVars (← mkAppM ``Dominated.trans #[p, q])
         if h.containsFVar x.fvarId! || h.hasMVar then continue
@@ -745,6 +879,17 @@ def proveBasePoly (f s : Lean.Expr) : DominatedM (Option Lean.Expr) := do
     (← mkAppM ``IsPoly #[s, succ])
   return some (← mkAppM ``IsPoly.of_dominated #[hsucc, h])
 
+/-- The statements concluding `IsPoly r T` among `extra` and those registered with
+`@[dominated]`, by the part `T a` each is about. -/
+def polyTree (extra : Array Lean.Expr) : MetaM (DiscrTree Lean.Expr) := do
+  let mut tree : DiscrTree Lean.Expr := {}
+  for e in extra ++ (← (dominatedAttr.getState (← getEnv)).mapM (mkConstWithFreshMVarLevels ·)) do
+    let (_, _, type) ← forallMetaTelescopeReducing (← inferType e)
+    unless type.isAppOfArity ``IsPoly 3 do continue
+    let a ← mkFreshExprMVar (← domainOf type.appArg!)
+    tree ← tree.insert (mkApp type.appArg! a).headBeta e
+  return tree
+
 /-- The polynomial growths `IsPoly r T` whose `T a` is the body of `f`, each with `fun x => a`: the
 hypotheses, and the statements registered with `@[dominated]` or in the list, their premises
 determined by the match. -/
@@ -754,13 +899,13 @@ def growthsAt (f : Lean.Expr) : DominatedM (Array (Lean.Expr × Lean.Expr)) := d
     let t := (mkApp f x).headBeta
     let mut growths := ctx.polyFacts
     for e in ← ctx.polyLemmas.getMatch t do
-      let saved ← show TacticM _ from saveState
-      let (xs, _, type) ← forallMetaTelescopeReducing (← inferType e)
-      let a ← mkFreshExprMVar (← domainOf type.appArg!)
-      if ← withReducible (isDefEq (mkApp type.appArg! a).headBeta t) then
+      let fact? ← withoutModifyingState (m := MetaM) do
+        let (xs, _, type) ← forallMetaTelescopeReducing (← inferType e)
+        let a ← mkFreshExprMVar (← domainOf type.appArg!)
+        unless ← withReducible (isDefEq (mkApp type.appArg! a).headBeta t) do return none
         let fact ← instantiateMVars (mkAppN e xs)
-        unless fact.hasExprMVar || fact.containsFVar x.fvarId! do growths := growths.push fact
-      saved.restore
+        return if fact.hasExprMVar || fact.containsFVar x.fvarId! then none else some fact
+      if let some fact := fact? then growths := growths.push fact
     let mut out := #[]
     for hT in growths do
       let T := (← instantiateMVars (← inferType hT)).appArg!
@@ -774,12 +919,13 @@ def growthsAt (f : Lean.Expr) : DominatedM (Array (Lean.Expr × Lean.Expr)) := d
 mutual
 
 /-- `Dominated f g` or `IsPoly s f` through a fact `Dominated f' g'`. Against `g`: directly when
-`g'` is `g`, otherwise with `Dominated g' g` from `proveBase`, or by degree synthesis when `g` has a
-power of degree at least 2, so facts are never chained. On an `IsPoly` goal: with `g'` polynomial in
-`s` in turn; and as `T a`, given a polynomial growth `IsPoly r T` (`growthsAt`), by composition with
-`r a` polynomial in `s` in turn. `f'` is `f`, or a value of which `f` is the size of a projection,
-with `Dominated f f'` from `proveBase`. On the element domain of a traversal, a fact about the outer
-input is used along the projection to that input. -/
+`g'` is `g`, otherwise with `Dominated g' g` in turn, so that facts chain. On an `IsPoly` goal: with
+`g'` polynomial in `s` in turn; and as `T a`, given a polynomial growth `IsPoly r T` (`growthsAt`),
+by composition with `r a` polynomial in `s` in turn. `f'` is `f`, or a value of which `f` is the
+size of a projection, with `Dominated f f'` from `proveBase`. On the element domain of a traversal,
+a fact about the outer input is used along the projection to that input. Facts bounding each other
+do not loop here: a goal asked for again within its own proof fails there (`memo`). Degree synthesis
+follows facts on its own, with the same protection (`degree`). -/
 partial def viaFacts (f : Lean.Expr) (target : Target) : DominatedM (Option Lean.Expr) := do
   let domain ← whnfR (← domainOf f)
   let projection? : Option Lean.Expr ←
@@ -804,16 +950,14 @@ partial def viaFacts (f : Lean.Expr) (target : Target) : DominatedM (Option Lean
       unless ← withReducible (isDefEq f' f) do
         -- A fact about a value also bounds the size of its projections.
         unless ← sizeOfProjection f f' do continue
-        let some hf ← memo (← mkAppM ``Dominated #[f, f']) (attempt (proveBase f f')) | continue
+        let some hf ← memo .base (← mkAppM ``Dominated #[f, f'])
+            (commitWhenSomeNoEx? (proveBase f f')) | continue
         h ← mkAppM ``Dominated.trans #[hf, h]
       let g' := type.appArg!
       match target with
       | .dominated g =>
         if ← withReducible (isDefEq g' g) then return some h
-        if let some rest ← memo (← mkAppM ``Dominated #[g', g]) (do
-            if let some h ← attempt (proveBase g' g) then return some h
-            unless ← hasHighPower g do return none
-            attempt (viaDegree g' g)) then
+        if let some rest ← split g' target (← read).sizes prove then
           return some (← mkAppM ``Dominated.trans #[h, rest])
       | .poly _ =>
         if let some p ← split g' target (← read).sizes prove then
@@ -831,9 +975,11 @@ partial def viaFacts (f : Lean.Expr) (target : Target) : DominatedM (Option Lean
 
 /-- Expand encoded sizes in `f` with `ctx` and split it without loss: its sums, maxima and zeros,
 and on an `IsPoly` goal also its products, powers with an exponent independent of the input, and
-constants. A difference is proved as stated when it is the target or a fact, and through its
-minuend otherwise, on an `IsPoly` goal as a whole when its minuend is not polynomial. `leaf` proves
-the remaining summands. The target is not rewritten.
+constants. A difference is proved as stated when it is the target or a fact, through its minuend
+otherwise, and as a whole by `leaf` when its minuend is not proved. Against `g` the minuend is
+proved by `leaf`, so at the top level, where `leaf` leaves it as a goal, the whole is not tried; on
+an `IsPoly` goal the minuend is proved completely. `leaf` proves the remaining summands. The target
+is not rewritten.
 
 On an `IsPoly` goal the arithmetic is split before the encoded sizes are expanded, and each part
 that is the measure itself, possibly up to structure eta, is closed at once: expanding it would
@@ -882,11 +1028,14 @@ partial def split (f : Lean.Expr) (target : Target) (ctx : LazySimp)
       if body.isAppOfArity ``Max.max 4 then
         return ← two ``Dominated.max_same (part args[2]!) (part args[3]!)
       if body.isAppOfArity ``HSub.hSub 6 then
-        -- The difference itself when it is the target or a fact; its minuend otherwise.
+        -- The difference itself when it is the target or a fact; its minuend otherwise, and the
+        -- difference as a whole when its minuend is not proved.
         if ← withReducible (isDefEq f g) then return some (← mkAppM ``Dominated.refl #[g])
-        if let some h ← attempt (viaFacts f target) then return some h
-        let some h ← go true (part args[4]!) | return none
-        return some (← mkAppM ``Dominated.sub_left #[h, part args[5]!])
+        if let some h ← memo .facts (← target.goal f)
+            (commitWhenSomeNoEx? (viaFacts f target)) then
+          return some h
+        if let some h ← go true (part args[4]!) then
+          return some (← mkAppM ``Dominated.sub_left #[h, part args[5]!])
       if body.nat? == some 0 then
         let zero ← mkFreshExprSyntheticOpaqueMVar (← mkAppM ``Dominated #[f, g])
         let _ ← zero.mvarId!.apply (← mkConstWithFreshMVarLevels ``Dominated.zero)
@@ -895,7 +1044,9 @@ partial def split (f : Lean.Expr) (target : Target) (ctx : LazySimp)
       if body.isAppOfArity ``HSub.hSub 6 then
         -- The difference itself when it is a fact; its minuend when that is polynomial, proved
         -- completely, and otherwise the difference as a whole.
-        if let some h ← attempt (viaFacts f target) then return some h
+        if let some h ← memo .facts (← target.goal f)
+            (commitWhenSomeNoEx? (viaFacts f target)) then
+          return some h
         if let some h ← split (part args[4]!) target ctx prove then
           return some (← mkAppM ``IsPoly.sub #[h, part args[5]!])
     leaf f target
@@ -904,25 +1055,23 @@ partial def split (f : Lean.Expr) (target : Target) (ctx : LazySimp)
   | .poly _ => go false f
 
 /-- `Dominated f g` pointwise with the facts about the products and powers that `f` depends on
-(`addPowerFacts`), for a `match` on a pattern, whose variables degree synthesis cannot see. This
-keeps the earlier treatment of products and powers for these summands, provisionally (plan W2). -/
-partial def viaPowerFacts (f g : Lean.Expr) : DominatedM (Option Lean.Expr) := do
-  modify fun s => { s with nonlinear := true }
-  let r ← attempt (do
+(`addPowerFacts`), for a `match` on a pattern, whose variables degree synthesis cannot see: the
+comparisons made within it run with `Context.nonlinear` set. This keeps the earlier treatment of
+products and powers for these summands, provisionally (plan W2). -/
+partial def viaPowerFacts (f g : Lean.Expr) : DominatedM (Option Lean.Expr) :=
+  withReader (fun c => { c with nonlinear := true }) <| commitWhenSomeNoEx? do
     if let some h ← viaFacts f (.dominated g) then return some h
-    proveBase f g)
-  modify fun s => { s with nonlinear := false }
-  return r
+    proveBase f g
 
 /-- `Dominated f g` or `IsPoly s f` for a left side with an `if` whose condition depends only on the
-input, by `Dominated.of_cases` or `IsPoly.of_cases` on the condition. On each part the condition is
-the property of the subtype, which settles the `if`s on it, and the part is split and proved
-again. -/
+input (`conditionOf?`), by `Dominated.of_cases` or `IsPoly.of_cases` on its condition. On each part
+the condition is the property of the subtype, which settles the `if`s on it, also those under a
+binder of the body (`settleCases`), and the part is split and proved again. -/
 partial def viaCases (f : Lean.Expr) (target : Target) : DominatedM (Option Lean.Expr) := do
   let α ← domainOf f
   let some p ← conditionOf? f | return none
   let part (holds : Bool) : DominatedM (Option Lean.Expr) := do
-    let (f', funEq) ← settleCases f p holds
+    let some (f', funEq) ← settleCases f p holds | return none
     let domain ← domainOf f'
     let target' ← target.along domain
       (← withLocalDeclD `y domain fun y => do mkLambdaFVars #[y] (← mkAppM ``Subtype.val #[y]))
@@ -971,17 +1120,35 @@ partial def viaBound (f s : Lean.Expr) : DominatedM (Option Lean.Expr) := do
     if r.expr == t then return #[]
     ofEq r.expr (← r.getProof)
 
+/-- `Dominated f g` for a positive constant `g` through `IsPoly (fun _ => 1) f`, that `f` is
+bounded: with no power on the right side to take degrees against, products and powers are split by
+the closure rules of `IsPoly`, and the polynomial growths among the hypotheses and the statements
+`IsPoly r T` are read as on any `IsPoly` goal. -/
+partial def viaConstant (f g : Lean.Expr) : DominatedM (Option Lean.Expr) := do
+  let .lam n α body bi := g | return none
+  if body.hasLooseBVars then return none
+  let some hg ← positive g | return none
+  let ctx ← read
+  -- The statements `IsPoly r T` are indexed here, the one place where a `Dominated` goal reads
+  -- them; the index lasts for this comparison.
+  let polyLemmas ← polyTree ctx.growths
+  let some h ← withReader (fun c => { c with polyLemmas })
+      (split f (.poly (.lam n α (mkNatLit 1) bi)) ctx.sizes prove) | return none
+  return some (← mkAppM ``Dominated.trans
+    #[← mkAppM ``IsPoly.dominated_one #[h], ← mkAppM ``Dominated.one #[hg]])
+
 /-- One summand against the target: a fact; a registered traversal rule, comparing for example a
 maximum over a list element by element or a table sum entry by entry; the linear
 pointwise step, against `g` or `s + 1`; and then, on an `IsPoly` goal or against a power of degree
 at least 2 on the right, the facts about products and powers for a `match` on a pattern (against
 `g` only), cases on the condition of an `if`, and degree synthesis against `g` or an upper bound
-polynomial in `s`. Traversal rules read the target on the element domain and split the element,
-which must be proved completely. -/
+polynomial in `s`; against a positive constant `g`, as a bounded summand (`viaConstant`).
+Traversal rules read the target on the element domain and split the element, which must be proved
+completely. -/
 partial def prove (f : Lean.Expr) (target : Target) : DominatedM (Option Lean.Expr) := do
   let type ← target.goal f
-  memo type do
-    if let some h ← attempt (viaFacts f target) then return some h
+  memo .full type do
+    if let some h ← commitWhenSomeNoEx? (viaFacts f target) then return some h
     let element (ctx : LazySimp) (type : Lean.Expr) : DominatedM (Option Lean.Expr) := do
       let some (a, target) := Target.of? type.consumeMData | return none
       split a target ctx prove
@@ -989,18 +1156,19 @@ partial def prove (f : Lean.Expr) (target : Target) : DominatedM (Option Lean.Ex
       if let some h ← viaRule rule type (element ctx) then return some h
     match target with
     | .dominated g =>
-      if let some h ← attempt (proveBase f g) then return some h
+      if let some h ← commitWhenSomeNoEx? (proveBase f g) then return some h
+      if let some h ← commitWhenSomeNoEx? (viaConstant f g) then return some h
       unless ← hasHighPower g do return none
       if ← matchesPattern f then return ← viaPowerFacts f g
     | .poly s =>
-      if let some h ← attempt (proveBasePoly f s) then return some h
+      if let some h ← commitWhenSomeNoEx? (proveBasePoly f s) then return some h
       -- The variables of a pattern are not seen by the bounds: such a summand is compared
       -- pointwise only, provisionally (plan W2).
       if ← matchesPattern f then return none
-    if (← conditionOf? f).isSome then return ← attempt (viaCases f target)
+    if (← conditionOf? f).isSome then return ← commitWhenSomeNoEx? (viaCases f target)
     match target with
-    | .dominated g => attempt (viaDegree f g)
-    | .poly s => attempt (viaBound f s)
+    | .dominated g => commitWhenSomeNoEx? (viaDegree f g)
+    | .poly s => commitWhenSomeNoEx? (viaBound f s)
 
 end
 
@@ -1046,23 +1214,14 @@ unfold when comparing pointwise, statements `a ≤ b`, `a < b` or `a = b` to ins
 terms there, as for those registered with `@[dominated]`, and statements `IsPoly r T` to use at
 matching parts on `IsPoly` goals. Products and powers are compared by their degrees against the
 powers of the right side, read through the definitions of the list: an equation about the right
-side given in the list is not used for this. Summands that cannot be proved are left as goals. -/
+side given in the list is not used for this. A summand against a positive constant on the right
+side is compared as an `IsPoly` goal in the constant one, that it is bounded. Summands that cannot
+be proved are left as goals. -/
 syntax (name := dominated) "dominated" (" [" term,* "]")? : tactic
 
-/-- The statements concluding `IsPoly r T` among `extra` and those registered with
-`@[dominated]`, by the part `T a` each is about. -/
-def polyTree (extra : Array Lean.Expr) : MetaM (DiscrTree Lean.Expr) := do
-  let mut tree : DiscrTree Lean.Expr := {}
-  for e in extra ++ (← (dominatedAttr.getState (← getEnv)).mapM (mkConstWithFreshMVarLevels ·)) do
-    let (_, _, type) ← forallMetaTelescopeReducing (← inferType e)
-    unless type.isAppOfArity ``IsPoly 3 do continue
-    let a ← mkFreshExprMVar (← domainOf type.appArg!)
-    tree ← tree.insert (mkApp type.appArg! a).headBeta e
-  return tree
-
-/-- The context of one call: the `Dominated` hypotheses, the simp sets, and the definitions and
-statements of the list; for an `IsPoly` goal also the polynomial growths among the hypotheses and
-the statements `IsPoly r T` registered or in `growths`. -/
+/-- The context of one call: the `Dominated` hypotheses, the polynomial growths among the
+hypotheses, the simp sets, and the definitions and statements of the list; for an `IsPoly` goal
+also the index of the statements `IsPoly r T` registered or in `growths` (`polyTree`). -/
 def mkContext (target : Target) (unfolds : Array Name) (lemmas growths : Array Lean.Expr) :
     TacticM Context := do
   let mut facts := #[]
@@ -1087,9 +1246,10 @@ def mkContext (target : Target) (unfolds : Array Name) (lemmas growths : Array L
     true).add ``encodeParts true]
   let ctx : Context := {
     statements := ← factTree lemmas, premises := ← premiseTree, facts, sizes, sizesMul, expand,
-    numerals, sizesUnfold, traversalRules := dominatedTraversalExt.getState (← getEnv) }
+    numerals, sizesUnfold, polyFacts, growths,
+    traversalRules := dominatedTraversalExt.getState (← getEnv) }
   let .poly _ := target | return ctx
-  return { ctx with polyFacts, polyLemmas := ← polyTree growths }
+  return { ctx with polyLemmas := ← polyTree growths }
 
 elab_rules : tactic
   | `(tactic| dominated $[[$args,*]]?) => withMainContext do

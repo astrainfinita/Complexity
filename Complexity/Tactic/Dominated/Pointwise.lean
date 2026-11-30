@@ -262,9 +262,8 @@ def omegaAbstracted (p : Lean.Expr) (premises : Array (Lean.Expr × Lean.Expr) :
     let abstract (e : Lean.Expr) := e.replace fun t => (atoms.idxOf? t).map (xs[·]!)
     mkForallFVars xs (← premises.foldrM (init := abstract p) fun (q, _) body =>
       mkArrow (abstract q) body)
-  let saved ← saveState
   let goals ← getGoals
-  try
+  observing? do
     let proof ← withLCtx {} {} do
       let m ← mkFreshExprSyntheticOpaqueMVar stmt
       let (_, g) ← m.mvarId!.introN (atoms.size + premises.size)
@@ -272,10 +271,7 @@ def omegaAbstracted (p : Lean.Expr) (premises : Array (Lean.Expr × Lean.Expr) :
       Omega.omegaDefault
       instantiateMVars m
     setGoals goals
-    return some (mkAppN (mkAppN proof atoms) (premises.map (·.2)))
-  catch _ =>
-    saved.restore
-    return none
+    return mkAppN (mkAppN proof atoms) (premises.map (·.2))
 
 /-- The comparisons `a ≤ b`, `a < b` and `a = b` of a conjunction, by their sides, with whether
 each is an equation. -/
@@ -346,14 +342,10 @@ def addPowerFacts (goal : MVarId) : TacticM MVarId := goal.withContext do
   let products := (← leftTerms.filterMapM product?).toList.eraseDups
   let byOmega (p : Lean.Expr) : TacticM (Option Lean.Expr) := do
     let m ← mkFreshExprSyntheticOpaqueMVar p
-    let saved ← saveState
-    try
+    observing? do
       setGoals [m.mvarId!]
       Omega.omegaDefault
-      return some (← instantiateMVars m)
-    catch _ =>
-      saved.restore
-      return none
+      instantiateMVars m
   -- `a ≤ k * c` given `hc : 0 < c`, written `a ≤ c` for `k = 1` when `plain`: with `k` read off
   -- the linear forms, or the least of 1, 2, 4, 8 for which `omega` proves it from the hypotheses.
   let bound (a c hc : Lean.Expr) (plain : Bool) : TacticM (Option (Nat × Lean.Expr)) := do
@@ -488,11 +480,10 @@ partial def casesEquations (outer : FVarIdSet) (goal : MVarId) : MetaM (Array MV
     let type ← instantiateMVars decl.type
     if decl.isImplementationDetail || outer.contains decl.fvarId then continue
     if type.isAppOfArity ``HEq 4 && type.appFn!.appFn!.appArg!.isFVar && type.appArg!.isFVar then
-      let saved ← saveState
-      try
-        if let #[g] ← goal.cases decl.fvarId then return ← casesEquations outer g.mvarId
-      catch _ => pure ()
-      saved.restore
+      if let some goals ← commitWhenSomeNoEx? (do
+          let #[g] ← goal.cases decl.fvarId | return none
+          return some (← casesEquations outer g.mvarId)) then
+        return goals
     unless type.isAppOfArity ``Eq 3 do continue
     let constructor (e : Lean.Expr) : MetaM Bool := do
       let some name := (← whnfR e).getAppFn.constName? | return false
@@ -500,14 +491,12 @@ partial def casesEquations (outer : FVarIdSet) (goal : MVarId) : MetaM (Array MV
     -- A variable equal to a constructor, as a `match h : x with` leaves, is substituted too.
     let injective := (← constructor type.appArg!) &&
       (type.appFn!.appArg!.isFVar || (← constructor type.appFn!.appArg!))
-    let saved ← saveState
-    try
-      let goals ← goal.cases decl.fvarId
-      if goals.isEmpty then return #[]
-      if let #[g] := goals then
-        if injective then return ← casesEquations outer g.mvarId
-    catch _ => pure ()
-    saved.restore
+    if let some goals ← commitWhenSomeNoEx? (do
+        match ← goal.cases decl.fvarId with
+        | #[] => return some #[]
+        | #[g] => if injective then return some (← casesEquations outer g.mvarId) else return none
+        | _ => return none) then
+      return goals
   return #[goal]
 
 /-- The patterns of each alternative of a matcher, as functions of the alternative's parameters,
@@ -535,9 +524,10 @@ partial def inspectedVariables (discr pattern : Lean.Expr) : MetaM (Array Lean.E
 that a `match` inspects. -/
 def casesOnVariable (goal : MVarId) : MetaM (Option (Array MVarId)) := goal.withContext do
   let target ← instantiateMVars (← goal.getType)
+  let env ← getEnv
   let collect (e : Lean.Expr) : StateT (Array (Name × Lean.Expr)) MetaM Bool := do
     if let .const name _ := e.getAppFn then
-      if name.isStr && (name.getString! == "casesOn" || name.getString! == "rec") then
+      if isCasesOnRecursor env name || isRecCore env name then
         for a in e.getAppArgs do
           if a.isFVar then modify (·.push (name.getPrefix, a))
       -- A `match` that `split` cannot eliminate, as on an indexed family: split the variables

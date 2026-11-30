@@ -109,10 +109,90 @@ example (f : List Bool → ℕ) (hf : Dominated f (fun xs => ⌜xs⌝ₜ.size)) 
       (fun xs => ⌜xs⌝ₜ.size) := by
   dominated
 
+-- Guards chaining facts: the right side of a fact is compared with the target in turn, here
+-- through a second fact.
+example (a b c : ℕ → ℕ) (h1 : Dominated a b) (h2 : Dominated b c) : Dominated a c := by
+  dominated
+
+-- Records that facts chain in the same way on an `IsPoly` goal.
+example (a b c : ℕ → ℕ) (h1 : Dominated a b) (h2 : Dominated b c) : IsPoly c a := by
+  dominated
+
+-- Guards facts that bound each other, on both kinds of goal: a comparison asked for again within
+-- its own proof fails there, so the search ends and the summand is left open. Followed without
+-- this, the two facts lead back to the same comparison forever. Against a power on the right side,
+-- degree synthesis follows the facts for upper bounds, and a term asked for again within its own
+-- upper bound has no degree there.
+example (a b : ℕ → ℕ) (_h1 : Dominated a b) (_h2 : Dominated b a) : True := by
+  fail_if_success
+    have : IsPoly (fun n => n) a := by
+      dominated
+      done
+  fail_if_success
+    have : Dominated a (fun _ => 1) := by
+      dominated
+      done
+  fail_if_success
+    have : Dominated a (fun n => (n + 1) ^ 2) := by
+      dominated
+      done
+  trivial
+
+-- Guards the same for statements of the list that bound each other, which degree synthesis reads
+-- as upper bounds.
+example (a b : ℕ → ℕ) (_h1 : ∀ n, a n ≤ b n) (_h2 : ∀ n, b n ≤ a n) : True := by
+  fail_if_success
+    have : Dominated (fun n => a n * a n) (fun n => (n + 1) ^ 2) := by
+      dominated [_h1, _h2]
+      done
+  trivial
+
+-- Guards the failures found while a comparison is cut in this way: for the first summand, `_h1`
+-- asks for `b` against `c`, where `h2` asks for `a` against `c` again and is cut, so `b` fails
+-- there. That failure holds only because of the cut and is not kept: once `a` is settled by `h3`,
+-- the second summand is closed through `h2`.
+example (a b c : ℕ → ℕ) (_h1 : Dominated (fun n => a n) (fun n => b n))
+    (h2 : Dominated (fun n => b n) (fun n => a n)) (h3 : Dominated (fun n => a n) c) :
+    Dominated (fun n => a n + b n) c := by
+  dominated
+
+-- Guards differences that are facts of each other: a difference is compared as stated when a fact
+-- is about it, and that comparison too fails where it is asked for again within itself.
+example (a b c d : ℕ → ℕ) (_h1 : Dominated (fun n => a n - b n) (fun n => c n - d n))
+    (_h2 : Dominated (fun n => c n - d n) (fun n => a n - b n)) : True := by
+  fail_if_success
+    have : Dominated (fun n => a n - b n) (fun n => n) := by
+      dominated
+      done
+  fail_if_success
+    have : IsPoly (fun n => n) (fun n => a n - b n) := by
+      dominated
+      done
+  trivial
+
+-- Guards a fact whose right side is a difference, now that what follows a fact is split like any
+-- left side: where a complete proof is asked for, as after a fact, a difference whose minuend
+-- cannot be compared is compared as a whole.
+example (f : ℕ × ℕ → ℕ) (h : Dominated f (fun x => x.1 - x.2)) :
+    Dominated f (fun x => x.1 - x.2 + 1) := by
+  dominated
+
 -- A maximum over a list is compared element by element, using membership.
 example : Dominated (fun x : Bool × List Unit =>
     x.2.foldr (fun y s => max (1 + ⌜x⌝ₜ.size + ⌜y⌝ₜ.size) s) 0) (fun x => ⌜x⌝ₜ.size) := by
   dominated
+
+-- Guards comparisons settled on a branch that is backtracked: the code of `x.1` is bounded by
+-- `omega` for the first premise of a traversal rule whose other premise fails, and then compared
+-- again as the second summand. The proof kept from the backtracked branch uses an auxiliary theorem
+-- of `omega`, which backtracking keeps in the environment; were it removed, only the kernel would
+-- notice.
+example (f : List Bool × List Bool → Bool → List Bool)
+    (hf : ∀ x : List Bool × List Bool, ⌜x.1.map (f x)⌝ₜ.size ≤ ⌜x⌝ₜ.size) :
+    Dominated (fun x : List Bool × List Bool => ⌜x.1.map (f x)⌝ₜ.size + ⌜x.1⌝ₜ.size)
+      (fun x => ⌜x⌝ₜ.size) := by
+  dominated
+  exact .of_le hf
 
 -- A false comparison is left open rather than closed.
 example : True := by
@@ -208,6 +288,14 @@ example (f g : ℕ → ℕ) (hf : Dominated f (fun x => (x + 1) ^ 2))
     Dominated (fun x => f x * g x) (fun x => (x + 1) ^ 5) := by
   dominated
 
+-- Guards results kept by prover: degree synthesis for the first summand asks for `u n` against the
+-- right side by the pointwise step alone, which fails. That failure is not the failure of the
+-- second summand, which the fact closes.
+example (u : ℕ → ℕ) (h : Dominated u (fun n => n ^ 2 + 1)) (hp : ∀ n, u n * u n ≤ n ^ 2 + 1) :
+    Dominated (fun n => u n * u n + u n) (fun n => n ^ 2 + 1) := by
+  dominated
+  exact .of_le hp
+
 -- Guards degrees from statements of the list: `f x` has the degree of its bound `x * x`.
 example (f : ℕ → ℕ) (hf : ∀ x, f x ≤ x * x) :
     Dominated (fun x => f x * x) (fun x => (x + 1) ^ 3) := by
@@ -244,12 +332,105 @@ example : Dominated (fun p : {p : ℕ × ℕ × ℕ // p.1 ≤ p.2.1 + p.2.2} =>
     (fun p => (p.1.2.2 + 1) ^ 2) := by
   dominated
 
+-- Guards a positive constant on the right side: with no power there to take degrees against, the
+-- power of a bounded code is split as a polynomial in the constant.
+example : Dominated (fun i : Fin 3 => ⌜i⌝ₜ.size ^ 2) (fun _ => 1) := by
+  dominated
+
+-- Guards the polynomial growths among the hypotheses against a constant right side, which is
+-- compared as an `IsPoly` goal: a polynomial growth of a bounded argument is bounded.
+example (T c : ℕ → ℕ) (hT : IsPoly (fun n => n) T) (hc : Dominated c (fun _ => 1)) :
+    Dominated (fun n => T (c n)) (fun _ => 1) := by
+  dominated
+
+/-- A function whose growth is known only through `isPoly_square`. -/
+def square (n : ℕ) : ℕ := n ^ 2
+
+theorem isPoly_square : IsPoly (fun n : ℕ => n) square :=
+  ⟨2, .of_le fun n => Nat.pow_le_pow_left (Nat.le_succ n) 2⟩
+
+-- Guards a constant right side written with a power, which is still compared as a constant.
+example (T c : ℕ → ℕ) (hT : IsPoly (fun n => n) T) (hc : Dominated c (fun _ => 1)) :
+    Dominated (fun n => T (c n)) (fun _ => 2 ^ 2) := by
+  dominated
+
+-- Guards the same for a statement `IsPoly r T` of the list, which a `Dominated` goal reads there
+-- only.
+example : Dominated (fun i : Fin 3 => square i.val) (fun _ => 1) := by
+  dominated [isPoly_square]
+
+-- Without the statement the growth of `square` is unknown.
+example : True := by
+  fail_if_success
+    have : Dominated (fun i : Fin 3 => square i.val) (fun _ => 1) := by
+      dominated
+      done
+  trivial
+
 -- Records the provisional treatment of a `match` on a pattern, whose variable `a` degree synthesis
 -- cannot see: it is compared pointwise with facts about products and powers.
 example : Dominated (fun x : Option (List Bool) × List Bool =>
       match x.1 with | some a => a.length * x.2.length | none => 0)
     (fun x => ⌜x⌝ₜ.size ^ 2) := by
   dominated
+
+-- Guards a `match` in the condition of an `if`: it binds no variable of the branches, so the `if`
+-- is split by cases on its condition.
+example : IsPoly (fun xs : List Bool => xs.length)
+    (fun xs : List Bool => if (match xs with | true :: _ => true | _ => false) then 1
+      else xs.length ^ 2) := by
+  dominated
+
+-- Guards an `if` under a binder: in the function of a `List.foldr`, its condition depends only on
+-- the input but its branches depend on the bound variables. The cases on its condition settle it
+-- there too (the next two examples); here neither part is known to be polynomial, so the summand
+-- is left as a goal, as stated, and the search ends at once.
+example (hf : ∀ xs : List Bool,
+      xs.foldr (fun _ n => if xs.length = 3 then n + 1 else n + 2) 0 ≤ 2 * xs.length) :
+    IsPoly (fun xs : List Bool => xs.length)
+      (fun xs => xs.foldr (fun _ n => if xs.length = 3 then n + 1 else n + 2) 0) := by
+  dominated
+  exact IsPoly.of_dominated IsPoly.refl (.of_le_mul 2 hf)
+
+-- Guards the same `if` when its parts are known: each part is one of the polynomial growths given.
+example (h1 : IsPoly (fun xs : List Bool => xs.length) (fun xs => xs.foldr (fun _ n => n + 1) 0))
+    (h2 : IsPoly (fun xs : List Bool => xs.length) (fun xs => xs.foldr (fun _ n => n + 2) 0)) :
+    IsPoly (fun xs : List Bool => xs.length)
+      (fun xs => xs.foldr (fun _ n => if xs.length = 3 then n + 1 else n + 2) 0) := by
+  dominated
+
+-- The same for an `if` that binds a proof of its condition.
+example (h1 : IsPoly (fun xs : List Bool => xs.length) (fun xs => xs.foldr (fun _ n => n + 1) 0))
+    (h2 : IsPoly (fun xs : List Bool => xs.length) (fun xs => xs.foldr (fun _ n => n + 2) 0)) :
+    IsPoly (fun xs : List Bool => xs.length)
+      (fun xs => xs.foldr (fun _ n => if _h : xs.length = 3 then n + 1 else n + 2) 0) := by
+  dominated
+
+-- Guards an `if` on which the type of a later argument depends, which rewriting the `if`s one by
+-- one cannot reach: on each part the decidability instance is replaced in every `if` on the
+-- condition at once, in that type as well.
+example (v : (k : ℕ) → Fin (k + 1) → ℕ) :
+    IsPoly (fun n : ℕ => n) (fun n : ℕ => v (if n < 3 then 1 else 2) 0 ^ 2) := by
+  dominated
+
+-- Guards an instance that occurs outside the `if`s as well, in `decide`, with a proof depending
+-- on it there: only the `if`s on the condition have it replaced.
+example (hd : ∀ n, decide (n < 5) = true → n < 7) (w : (n : ℕ) → n < 7 → ℕ)
+    (hw : ∀ n h, w n h ≤ n) :
+    Dominated (fun n : ℕ => (if n < 5 then n else n * n) *
+        (if h : decide (n < 5) = true then w n (hd n h) else 0))
+      (fun n => (n + 1) ^ 3) := by
+  dominated [hw]
+
+-- Records a limit of the current design: an `if` that a proof depends on is not settled, since
+-- replacing its instance there does not type check. The cases are then not taken, and the summand
+-- is left open at once.
+example (_v : Fin 5 → ℕ) (_h : ∀ n, (if n < 3 then 1 else 2) < 5) : True := by
+  fail_if_success
+    have : IsPoly (fun n : ℕ => n) (fun n => _v ⟨if n < 3 then 1 else 2, _h n⟩ ^ 2) := by
+      dominated
+      done
+  trivial
 
 -- Records a limit of the current design: one base is used at a time, so a power of a sum of two
 -- bases is not compared with the sum of their powers. When this starts to succeed, the documented
@@ -279,8 +460,8 @@ example : True := by
       done
   trivial
 
--- Records a limit of the current design: splitting keeps only the minuend of a difference that is
--- neither the target nor a fact.
+-- Records a limit of the current design: at the top level, splitting keeps only the minuend of a
+-- difference that is neither the target nor a fact, and leaves it as the goal.
 example : True := by
   fail_if_success
     have : Dominated (fun p : {p : ℕ × ℕ × ℕ // p.1 ≤ p.2.1 + p.2.2} => p.1.1 - p.1.2.1)
@@ -337,6 +518,27 @@ example : Dominated (fun x : ℕ × ℕ => x.1) (fun x => 2 * max x.1 x.2 - max 
 example : IsPoly (fun xs : List ℕ => ⌜xs⌝ₜ.size)
     fun xs => ⌜(⟨List.range xs.length, trivial⟩ : {_l : List ℕ // True})⌝ₜ.size := by
   dominated
+
+/-- A closed table of numbers, irreducible: its entries are bounded only through its size. -/
+@[irreducible] def numTable : FinVector ℕ 4 := .ofFn ![3, 1, 4, 1]
+
+-- Guards reading an entry of a closed table: the lookup is normalized to `some (numTable.get i)`,
+-- whose size is read through the registered equation `size_encode_option_some`, and the entry is
+-- bounded by the size of the table, a constant.
+example : IsPoly (fun x : List Bool × Fin 4 => x.1.length)
+    (fun x => ⌜numTable.toList[x.2.val]?⌝ₜ.size) := by
+  dominated
+
+-- Records the current situation of `some`: its size is known as a size fact, in the pointwise
+-- step and for upper bounds, but splitting and the traversal rules do not see through it, so the
+-- rule for the code of a mapped list does not apply. When this starts to succeed, the documented
+-- limits change.
+example (_f : Bool → Bool) : True := by
+  fail_if_success
+    have : Dominated (fun xs : List Bool => ⌜some (xs.map _f)⌝ₜ.size) (fun xs => ⌜xs⌝ₜ.size) := by
+      dominated
+      done
+  trivial
 
 -- A traversal rule is found through an index on the growth it compares, read from the `fun` of
 -- its conclusion when it is registered. Records the requirement: a conclusion about a growth that

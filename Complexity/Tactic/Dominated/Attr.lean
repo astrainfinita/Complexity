@@ -22,9 +22,11 @@ namespace Complexity.Tactic.Dominated
 /-- Statements `a ≤ b`, `a < b` or `a = b` about a term, such as the size of an encoding, that
 `dominated` instantiates at every matching term when comparing pointwise. The term is the left
 side, without an added literal, or the right side when the left side is a variable or a literal;
-the terms of the other side are looked at in the next round. Statements `IsPoly r T`, possibly
-with premises determined by `T`, are used on `IsPoly` goals at the parts `T a` they match; each
-kind is indexed by its own shape. -/
+the terms of the other side are looked at in the next round; the same statements give the upper
+bounds of a term where products and powers are compared by degrees. Statements `IsPoly r T`,
+possibly with premises determined by `T`, are used on `IsPoly` goals at the parts `T a` they match,
+among them the goal that a positive constant on the right side of a `Dominated` goal is compared
+as; each kind is indexed by its own shape. -/
 initialize dominatedAttr : Lean.LabelExtension ←
   Lean.registerLabelAttr `dominated
     "instantiate this statement at matching terms when `dominated` compares pointwise"
