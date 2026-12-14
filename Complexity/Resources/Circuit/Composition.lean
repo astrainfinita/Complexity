@@ -129,7 +129,7 @@ theorem relabelScale_next_le (x : RelabelInput) (h : relabelTest x = true) :
 theorem hasProgramIn_relabelTest : HasProgramIn relabelTest hole(⊢ program)
     IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programRelabelTest
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [relabelTest]
 
 theorem hasProgramIn_relabelNextFn : HasProgramIn relabelNextFn hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
@@ -142,14 +142,14 @@ attribute [local fun_prop] HasProgramInO.finVector_map_get in
 theorem hasProgramIn_relabelFinishFn : HasProgramIn relabelFinishFn hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size ^ 3) IsO(fun x => ⌜x⌝ₜ.size ^ 2) := by
   abstract_hole program using programRelabelFinishFn
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [relabelFinishFn]
 
 attribute [local fun_prop] HasProgramInO.finVector_map_get in
 theorem hasProgramIn_relabelResume :
     HasProgramIn (fun x : relabelRecursion.Return => relabelResumeFn x.1 x.2) hole(⊢ program)
       IsO(fun x => ⌜x⌝ₜ.size ^ 3) IsO(fun x => ⌜x⌝ₜ.size ^ 2) := by
   abstract_hole program using programRelabelResume
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [relabelResumeFn]
 
 /-- The recursive program, polynomial in `relabelScale`: the recursion cost of its callbacks. -/
 @[program] theorem hasProgramIn_relabelFn :
@@ -264,7 +264,7 @@ theorem compScale_next_le (x : CompInput) (h : compTest x = true) :
 theorem hasProgramIn_compTest :
     HasProgramIn compTest hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programCompTest
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [compTest]
 
 theorem hasProgramIn_compNextFn :
     HasProgramIn compNextFn hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
@@ -274,19 +274,19 @@ theorem hasProgramIn_compNextFn :
 @[program] theorem hasProgramIn_compOutputs :
     HasProgramIn compOutputs hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programCompOutputs
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [compOutputs]
 
 /-- The terminal relabelling, polynomial in the scale of its composition. -/
 theorem hasProgramIn_compFinishFn : HasProgramIn compFinishFn hole(⊢ program)
     (IsPoly fun x => compScale x.1) (IsPoly fun x => compScale x.1) := by
   abstract_hole program using programCompFinishFn
-  fill_hole program in source_fun_prop (disch := dominated [compScale, relabelScale])
+  fill_hole program in source_fun_prop (disch := dominated [compScale, relabelScale]) [compFinishFn]
 
 theorem hasProgramIn_compResume :
     HasProgramIn (fun x : compRecursion.Return => compResumeFn x.1 x.2) hole(⊢ program)
     IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programCompResume
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [compResumeFn]
 
 /-- The recursive program, polynomial in `compScale`: the recursion cost of its callbacks, with the
 terminal relabelling paid once. -/
@@ -409,7 +409,7 @@ theorem keepWiresScale_next_le (x : KeepWiresInput) (h : keepWiresTest x = true)
 theorem hasProgramIn_keepWiresTest : HasProgramIn keepWiresTest hole(⊢ program)
     IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programKeepWiresTest
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [keepWiresTest]
 
 theorem hasProgramIn_keepWiresNextFn : HasProgramIn keepWiresNextFn hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
@@ -419,13 +419,13 @@ theorem hasProgramIn_keepWiresNextFn : HasProgramIn keepWiresNextFn hole(⊢ pro
 theorem hasProgramIn_keepWiresFinishFn : HasProgramIn keepWiresFinishFn hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programKeepWiresFinishFn
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [keepWiresFinishFn]
 
 theorem hasProgramIn_keepWiresResume :
     HasProgramIn (fun x : keepWiresRecursion.Return => keepWiresResumeFn x.1 x.2) hole(⊢ program)
       IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programKeepWiresResume
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [keepWiresResumeFn]
 
 /-- The recursive program, polynomial in `keepWiresScale`: the recursion cost of its callbacks. -/
 theorem hasProgramIn_keepWiresFn : HasProgramIn keepWiresFn hole(⊢ program)
@@ -476,7 +476,7 @@ def keepScale (x : KeepInput) : ℕ := x.n + x.m + 2 * x.circuit.size + 1
 theorem hasProgramIn_keepFn :
     HasProgramIn keepFn hole(⊢ program) (IsPoly keepScale) (IsPoly keepScale) := by
   abstract_hole program using programKeepFn
-  fill_hole program in source_fun_prop (disch := dominated [keepScale, keepWiresScale])
+  fill_hole program in source_fun_prop (disch := dominated [keepScale, keepWiresScale]) [keepFn]
 
 /-- Keep the inputs of a circuit computed by a selected implementation. -/
 theorem Internal.HasProgramInO.keepInputs {ρ : Type} [UniqueEncoding Tree ρ]

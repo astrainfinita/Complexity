@@ -153,20 +153,21 @@ theorem preciseIdentity_fdtisp :
 -- An alias of a selected implementation keeps its program and growth.
 def aliasedIdentity (xs : List Bool) := preciseIdentity xs
 
-example := (by source_fun_prop : HasProgramInO aliasedIdentity programPreciseIdentity _ _)
+example := (by source_fun_prop [aliasedIdentity] :
+  HasProgramInO aliasedIdentity programPreciseIdentity _ _)
 
 example : HasProgramInO aliasedIdentity hole(⊢ program) (fun _ => 0) (fun _ => 0) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [aliasedIdentity]
 
 theorem identity_fdtisp : (id : List Bool → List Bool) ∈ FDTISP .tree (fun _ => 1) id := by
   model_fun_prop
 
-def viaIdentity (xs : List Bool) := xs
+def listedIdentity (xs : List Bool) := xs
 
--- Source replacement still leaves its equality obligation ahead of the two growth goals.
-theorem via_fdtisp : viaIdentity ∈ FDTISP .tree (fun _ => 1) id := by
-  model_fun_prop via (id : List Bool → List Bool)
-  case source_eq => rfl
+-- A listed equation replaces the source; the two growth goals are closed as without it.
+theorem listed_fdtisp : listedIdentity ∈ FDTISP .tree (fun _ => 1) id := by
+  have h : listedIdentity = id := rfl
+  model_fun_prop [h]
 
 -- The canonical general exit is also accepted directly, without a tactic wrapper.
 theorem identity_direct_fdtisp :

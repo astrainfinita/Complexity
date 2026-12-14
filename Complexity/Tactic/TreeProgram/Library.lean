@@ -22,7 +22,7 @@ theorem _root_.List.hasProgramIn_tail {α : Type*} [UniqueEncoding Tree α] :
     HasProgramIn (List.tail : List α → List α) hole(⊢ program)
       IsO(fun _ => 1) IsO(fun xs => ⌜xs⌝ₜ.size) := by
   abstract_hole program using programTail
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [List.tail]
 
 attribute [program] List.hasProgramIn_tail
 
@@ -38,20 +38,20 @@ theorem hasProgramIn_lookupContinues {α : Type*} [UniqueEncoding Tree α] :
     HasProgramIn (lookupContinues (α := α)) hole(⊢ program) IsO(fun _ => 1)
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programLookupContinues
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [lookupContinues]
 
 theorem hasProgramIn_lookupStep {α : Type*} [UniqueEncoding Tree α] :
     HasProgramIn (lookupStep (α := α)) hole(⊢ program)
       IsO(fun x => ⌜x.1⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programLookupStep
   have := Nat.hasProgramIn_pred.toHasProgramInO.size_encode.comp (fun x : ℕ × List α => x.1)
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [lookupStep]
 
 theorem hasProgramIn_lookupFinish {α : Type*} [UniqueEncoding Tree α] :
     HasProgramIn (fun x : ℕ × List α => x.2.head?) hole(⊢ program)
       IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programLookupFinish
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [List.head?]
 
 /-- The invariant of the indexed lookup: a reached state has an index with no more binary digits, a
 list code no larger than the input's, and the same looked-up entry. -/
@@ -131,7 +131,7 @@ def someValue {β : Type*} [UniqueEncoding Tree β] : Option β → Tree
 theorem hasProgramIn_someValue {β : Type*} [UniqueEncoding Tree β] :
     HasProgramIn (someValue (β := β)) hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programSomeValue
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [someValue]
 
 attribute [program] hasProgramIn_someValue
 
@@ -154,13 +154,13 @@ def rangeStep (x : ℕ × List ℕ) : ℕ × List ℕ :=
 theorem hasProgramIn_rangeContinues :
     HasProgramIn rangeContinues hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programRangeContinues
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [rangeContinues]
 
 theorem hasProgramIn_rangeStep :
     HasProgramIn rangeStep hole(⊢ program) IsO(fun x => ⌜x.1⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programRangeStep
   have := Nat.hasProgramIn_pred.toHasProgramInO.size_encode.comp (fun x : ℕ × List ℕ => x.1)
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [rangeStep]
 
 /-- The range loop as a source function: `List.range` of the counter followed by the accumulated
 list; `List.range` is the case of an empty list. -/
@@ -237,9 +237,8 @@ theorem _root_.List.hasProgramIn_range :
     HasProgramIn List.range hole(⊢ program) IsO(fun n => (n + 1) ^ 2)
       IsO(fun n => (n + 1) ^ 2) := by
   abstract_hole program using programRange
-  let hr := hasProgramIn_rangeLoop
-  fill_hole program in source_fun_prop via (fun n => rangeLoop (n, []))
-  case source_eq => funext n; simp [rangeLoop]
+  have h (n : ℕ) : List.range n = rangeLoop (n, []) := by simp [rangeLoop]
+  fill_hole program in source_fun_prop [h, hasProgramIn_rangeLoop]
 
 attribute [program] List.hasProgramIn_range
 
@@ -312,27 +311,23 @@ attribute [program] List.hasProgramIn_length
 theorem _root_.List.hasProgramIn_and : HasProgramIn List.and hole(⊢ program)
     IsO(fun bs => ⌜bs⌝ₜ.size) IsO(fun bs => ⌜bs⌝ₜ.size) := by
   abstract_hole program using programAnd
-  fill_hole program in
-    source_fun_prop via (fun bs : List Bool => bs.foldl (fun b x => b && x) true)
-  case source_eq =>
-    funext bs
+  have h (bs : List Bool) : bs.and = bs.foldl (fun b x => b && x) true := by
     suffices ∀ c, (c && bs.and) = bs.foldl (fun b x => b && x) c by simpa using this true
     induction bs with
     | nil => simp
     | cons x bs ih => intro c; simp [← ih, Bool.and_assoc]
+  fill_hole program in source_fun_prop [h]
 
 /-- The disjunction of a list of Booleans, by a left fold without short-circuiting. -/
 theorem _root_.List.hasProgramIn_or : HasProgramIn List.or hole(⊢ program)
     IsO(fun bs => ⌜bs⌝ₜ.size) IsO(fun bs => ⌜bs⌝ₜ.size) := by
   abstract_hole program using programOr
-  fill_hole program in
-    source_fun_prop via (fun bs : List Bool => bs.foldl (fun b x => b || x) false)
-  case source_eq =>
-    funext bs
+  have h (bs : List Bool) : bs.or = bs.foldl (fun b x => b || x) false := by
     suffices ∀ c, (c || bs.or) = bs.foldl (fun b x => b || x) c by simpa using this false
     induction bs with
     | nil => simp
     | cons x bs ih => intro c; simp [← ih, Bool.or_assoc]
+  fill_hole program in source_fun_prop [h]
 
 attribute [program] List.hasProgramIn_and List.hasProgramIn_or
 

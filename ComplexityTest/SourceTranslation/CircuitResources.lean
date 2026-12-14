@@ -60,14 +60,14 @@ example : True := by
 theorem copied_fdtisp : collect ∈ FDTISP .tree (fun n => n ^ 0) (fun n => n ^ 1) :=
   collect_fdtisp
 
-/-- error: `program` expects a function equality or a named implementation -/
+/-- error: `program` expects a named implementation -/
 #guard_msgs in
 attribute [local program] copied_fdtisp
 
--- A one-off source choice leaves its ordinary equation and growth comparisons.
+-- A listed equation chooses another source for this translation, before the selected program.
 example : collect ∈ FDTISP .tree (fun n => n ^ 0) (fun n => n ^ 1) := by
-  model_fun_prop via accumulateGate
-  case source_eq => rfl
+  have h : collect = accumulateGate := rfl
+  model_fun_prop [h]
 
 example : True := by
   fail_if_success

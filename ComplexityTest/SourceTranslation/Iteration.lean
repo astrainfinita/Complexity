@@ -24,14 +24,14 @@ example (f : Bool → Bool) {qf : Value → Code Value} {t p : Bool → ℕ}
   fill_hole program in source_fun_prop
 
 def repeatReverse (x : ℕ × List Bool) := List.reverse^[x.1] x.2
-example := (by source_fun_prop : HasProgramInO repeatReverse _ _ _)
+example := (by source_fun_prop [repeatReverse] : HasProgramInO repeatReverse _ _ _)
 
 def repeatAnd (x : List Unit × Bool × Bool) :=
   (fun a => x.2.1 && a)^[x.1.length] x.2.2
-example := (by source_fun_prop : HasProgramInO repeatAnd _ _ _)
+example := (by source_fun_prop [repeatAnd] : HasProgramInO repeatAnd _ _ _)
 
 def repeatNot (x : List Unit × Bool) := Bool.not^[x.1.length] x.2
-example := (by source_fun_prop : HasProgramInO repeatNot _ _ _)
+example := (by source_fun_prop [repeatNot] : HasProgramInO repeatNot _ _ _)
 
 section Captured
 
@@ -129,17 +129,17 @@ section IterateGrowth
 -- longer applied.
 example : HasProgramIn repeatNot hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size)
     (IsPoly fun x => ⌜x⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [repeatNot]
 
 -- The peak is linear: the states, the stored counters and the callback are. Guards
 -- `Dominated.iteratePeak_of_reached`. The same with a callback reading a captured flag.
 example : HasProgramIn repeatNot hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size)
     IsO(fun x => ⌜x⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [repeatNot]
 
 example : HasProgramIn repeatAnd hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size)
     IsO(fun x => ⌜x⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [repeatAnd]
 
 private theorem size_cons_iterate_le (k : ℕ) (l : List Bool) :
     ⌜(List.cons true)^[k] l⌝ₜ.size ≤ ⌜l⌝ₜ.size + 4 * k := by
@@ -169,7 +169,7 @@ private theorem size_reverse_iterate (k : ℕ) (l : List Bool) :
 -- rules settle the rest, with the size of the states given.
 example : HasProgramIn repeatReverse hole(⊢ program) (IsPoly fun x => x.1 + ⌜x⌝ₜ.size)
     (IsPoly fun x => x.1 + ⌜x⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [repeatReverse]
   all_goals dominated [size_reverse_iterate]
 
 end IterateGrowth

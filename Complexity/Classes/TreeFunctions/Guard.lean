@@ -41,9 +41,9 @@ theorem fp_option_elim {f : β → γ} (hf : f ∈ FP .sizeCostTree) (b : γ) :
   obtain ⟨c, hc, hpc⟩ : ∃ c : Unit → γ, c = (fun _ => b) ∧
       HasProgramIn c (fun _ => Code.eval (.ofTree ⌜b⌝ₜ)) IsO(fun _ => 1) IsO(fun _ => 1) :=
     ⟨_, rfl, (Internal.HasProgramInO.const b).toHasProgramIn⟩
-  model_fun_prop (disch := skip) via
-    (fun o : Option β => match o with | none => c () | some z => f z)
-  case source_eq => funext o; cases o <;> simp [hc]
+  have h (o : Option β) : o.elim b f = match o with | none => c () | some z => f z := by
+    cases o <;> simp [hc]
+  model_fun_prop (disch := skip) [h]
   case time =>
     obtain ⟨T, hT, hTp, hle⟩ := hpf.time_spec.exists_monotone
     refine IsPoly.of_dominated (g := fun o : Option β => 3 + T ⌜o⌝ₜ.size) (by dominated)

@@ -40,7 +40,7 @@ private def encodeTree.step (x : List Tree × List Bool) : List Tree × List Boo
   -- A round, with its bounds given in the form the loop obligations expect.
   have hstep : HasProgramIn encodeTree.step hole(⊢ step) IsO(fun _ => 1)
       IsO(fun x => ⌜x⌝ₜ.size) := by
-    fill_hole step in source_fun_prop
+    fill_hole step in source_fun_prop [encodeTree.step]
   -- The code of the worklist, and its length bounded by its total size.
   have hcode (ws : List Tree) : ⌜ws⌝ₜ.size = (ws.map Tree.size).sum + ws.length + 1 :=
     size_encode_list ws
@@ -73,7 +73,7 @@ private def encodeTree.step (x : List Tree × List Bool) : List Tree × List Boo
         omega
     case step_pos => exact fun _ => Nat.zero_lt_one
     case stop_pos => exact fun _ => Tree.size_pos _
-  fill_hole program in source_fun_prop via (fun t => encodeTree.go ([t], []))
-  case source_eq => funext t; simp [encodeTree.go]
+  have h (t : Tree) : encodeTree t = encodeTree.go ([t], []) := by simp [encodeTree.go]
+  fill_hole program in source_fun_prop [h]
 
 end Complexity.BitList

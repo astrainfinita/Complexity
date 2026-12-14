@@ -90,7 +90,7 @@ def negateBool : Bool → Bool
 theorem hasProgramIn_negateBool : HasProgramIn negateBool hole(⊢ program) IsO(fun _ => 1)
     IsO(fun x => max ⌜x⌝ₜ.size ⌜negateBool x⌝ₜ.size) := by
   abstract_hole program using programNegateBool
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [negateBool]
 
 /-- info: 5 -/
 #guard_msgs in
@@ -102,7 +102,7 @@ private def unequalBranches (x : Bool × List Bool) : List Bool :=
 -- Each case table entry is charged once; the unused branch is not added to the growth.
 example : HasProgramInO unequalBranches hole(⊢ program) (fun _ => 1)
     (fun x => max ⌜x⌝ₜ.size ⌜unequalBranches x⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [unequalBranches]
 
 private def selectConstant : Bool → ℕ
   | false => 2
@@ -111,7 +111,7 @@ private def selectConstant : Bool → ℕ
 -- Closed values become constant trees of the case table.
 example : HasProgramInO selectConstant hole(⊢ program) (fun _ => 1)
     (fun x => max ⌜x⌝ₜ.size ⌜selectConstant x⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [selectConstant]
 
 private def nonemptyTailReverse (x : {xs : List Bool // xs ≠ []}) : List Bool :=
   match h : x.1 with
@@ -119,7 +119,7 @@ private def nonemptyTailReverse (x : {xs : List Bool // xs ≠ []}) : List Bool 
   | _ :: tail => tail.reverse
 
 -- Impossible branches are replayed, and proof fields are erased from runtime environments.
-example := (by source_fun_prop : HasProgramInO nonemptyTailReverse _ _ _)
+example := (by source_fun_prop [nonemptyTailReverse] : HasProgramInO nonemptyTailReverse _ _ _)
 
 def optionalReverse : Option (List Bool) → List Bool
   | none => []
@@ -128,7 +128,8 @@ def optionalReverse : Option (List Bool) → List Bool
 -- The growth is the produced one.
 def hasProgramInO_optionalReverse := (by
   abstract_hole program using programOptionalReverse
-  fill_hole program in source_fun_prop : HasProgramInO optionalReverse hole(⊢ program) _ _)
+  fill_hole program in source_fun_prop [optionalReverse] :
+    HasProgramInO optionalReverse hole(⊢ program) _ _)
 
 /-- info: 13 -/
 #guard_msgs in
@@ -154,7 +155,7 @@ def mixedCalls (x : Bool × List Bool) : List Bool :=
 -- An opaque call is supplied by one explicit implementation for every input.
 example {program : Value → Code Value} {t p : List Bool → ℕ}
     (legacyImplementation : HasProgramInO legacy program t p) :=
-  (by source_fun_prop : HasProgramInO mixedCalls _ _ _)
+  (by source_fun_prop [mixedCalls] : HasProgramInO mixedCalls _ _ _)
 
 -- Only the selected branch is charged, at its own structural cost.
 theorem hasProgramIn_conditionalReverse : HasProgramIn
@@ -169,21 +170,21 @@ def reverseAlias (xs : List Bool) := xs.reverse
 
 theorem hasProgramIn_reverseAlias : HasProgramIn reverseAlias List.Code.reverse
     IsO(fun xs => ⌜xs⌝ₜ.size) IsO(fun xs => ⌜xs⌝ₜ.size) := by
-  source_fun_prop
+  source_fun_prop [reverseAlias]
 
 def aliasInLet (xs : List Bool) :=
   let ys := reverseAlias xs
   reverseAlias ys ++ xs
 
--- Only the translated definition is unfolded; a called alias needs its own implementation.
+-- Only the listed definition is unfolded; a called alias needs its own implementation.
 /-- error: source translation: `reverseAlias` needs a selected implementation -/
 #guard_msgs (substring := true) in
-example := (by source_fun_prop : HasProgramInO aliasInLet _ _ _)
+example := (by source_fun_prop [aliasInLet] : HasProgramInO aliasInLet _ _ _)
 
 section
 attribute [local program] hasProgramIn_reverseAlias
 
-example := (by source_fun_prop : HasProgramInO aliasInLet _ _ _)
+example := (by source_fun_prop [aliasInLet] : HasProgramInO aliasInLet _ _ _)
 end
 
 -- Encoding proofs retain their source type even when both encodings reduce to `Tree.nil`.

@@ -35,4 +35,4 @@ def optionalGather : Option (Bool × List (List Bool) × List Bool) → List Boo
 
 -- Ordinary nested calls consume gather's linear selected growth.
 example : optionalGather ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
-  model_fun_prop
+  model_fun_prop [optionalGather]

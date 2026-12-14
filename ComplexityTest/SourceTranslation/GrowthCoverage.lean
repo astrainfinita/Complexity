@@ -86,11 +86,11 @@ def headReverse : List (List ℕ) → List ℕ
 -- pointwise by cases.
 example : HasProgramIn headReverse hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size)
     (IsPoly fun x => ⌜x⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [headReverse]
 
 example : HasProgramIn headReverse hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
     IsO(fun x => ⌜x⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [headReverse]
 
 def tailReverses : List (List ℕ) → List (List ℕ)
   | [] => []
@@ -102,7 +102,7 @@ example : True := by
   fail_if_success
     have : HasProgramIn tailReverses hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size)
         (IsPoly fun x => ⌜x⌝ₜ.size) := by
-      fill_hole program in source_fun_prop
+      fill_hole program in source_fun_prop [tailReverses]
   trivial
 
 -- Records a limit: in a `match` on a computed list, the tail bound by the pattern is not related

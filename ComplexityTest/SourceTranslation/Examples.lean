@@ -22,13 +22,13 @@ attribute [local program] hasProgramIn_duplicate
 example : HasProgramInO sharePlain hole(⊢ program)
     (fun xs => ⌜xs⌝ₜ.size + (0 + (0 + 1) + (xs.reverse.length + 1)))
     (fun xs => max ⌜xs⌝ₜ.size (max ⌜xs.reverse⌝ₜ.size ⌜(xs.reverse, xs.reverse)⌝ₜ.size)) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [sharePlain]
 
 example : HasProgramInO unshared hole(⊢ program)
     (fun xs => ⌜xs⌝ₜ.size + (⌜xs⌝ₜ.size + 1) + (xs.reverse.length + 1))
     (fun xs => max (max ⌜xs⌝ₜ.size (max ⌜xs⌝ₜ.size ⌜(xs.reverse, xs.reverse)⌝ₜ.size))
       ⌜(xs.reverse, xs.reverse)⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [unshared]
 
 -- Local implementations also work, without exposing or naming the model implementation.
 example {f : List Bool → List Bool} {pf : Value → Code Value} {t p : List Bool → ℕ}
@@ -113,18 +113,18 @@ def optionalReverse {α : Type*} : Option (List α) → List α
   | some xs => xs.reverse
 
 def hasProgramInO_optionalReverse {α : Type*} [UniqueEncoding Tree α] :=
-  (by source_fun_prop : HasProgramInO (optionalReverse (α := α)) _ _ _)
+  (by source_fun_prop [optionalReverse] : HasProgramInO (optionalReverse (α := α)) _ _ _)
 
 theorem optionalReverse_fdtisp {α : Type*} [UniqueEncoding Tree α] :
     optionalReverse (α := α) ∈ FDTISP .tree (fun n => n) (fun n => n) := by
-  model_fun_prop
+  model_fun_prop [optionalReverse]
 
 def reverseWithPrefix {α : Type*} (input : List α × Option (List α)) : List α :=
   match input.2 with
   | none => input.1
   | some xs => xs.reverse ++ input.1
 
-example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
+example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop [reverseWithPrefix] :
     HasProgramInO (reverseWithPrefix (α := α)) _ _ _)
 
 def indexedReverse (input : Σ n, Option (Fin n × List Bool)) : ℕ × List Bool :=
@@ -132,7 +132,7 @@ def indexedReverse (input : Σ n, Option (Fin n × List Bool)) : ℕ × List Boo
   | ⟨n, none⟩ => (n + 1, [])
   | ⟨_, some (i, xs)⟩ => (i.val + 1, xs.reverse)
 
-example := (by source_fun_prop :
+example := (by source_fun_prop [indexedReverse] :
     HasProgramInO indexedReverse _ _ _)
 
 attribute [local program] hasProgramInO_optionalReverse
@@ -151,7 +151,7 @@ example (_f : List Bool → List Bool) : True := by
 
 -- The retained input and the reversal are both stored; both resources stay linear.
 example : HasProgramInO retainsInput hole(⊢ program) (fun xs => ⌜xs⌝ₜ.size) (fun xs => ⌜xs⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [retainsInput]
 
 def nested (xs : List Bool) :=
   let ys := xs.reverse
@@ -159,7 +159,7 @@ def nested (xs : List Bool) :=
   zs.reverse ++ ys
 
 example : HasProgramInO nested hole(⊢ program) (fun xs => ⌜xs⌝ₜ.size) (fun xs => ⌜xs⌝ₜ.size) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [nested]
 
 -- Source and output types can differ without another representation class.
 example {α β : Type*} [UniqueEncoding Tree α] [UniqueEncoding Tree β] := (by source_fun_prop :
@@ -171,7 +171,7 @@ example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
 example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
     HasProgramInO (fun xs : List α => let ys := xs.reverse; (ys, xs)) _ _ _)
 
-def hasProgramInO_helper := (by source_fun_prop : HasProgramInO helper _ _ _)
+def hasProgramInO_helper := (by source_fun_prop [helper] : HasProgramInO helper _ _ _)
 
 attribute [local program] hasProgramInO_helper
 
@@ -180,7 +180,7 @@ def helperInLet (xs : List Bool) :=
   let ys := helper xs
   helper ys ++ xs
 
-example := (by source_fun_prop :
+example := (by source_fun_prop [helperInLet] :
     HasProgramInO helperInLet _ _ _)
 
 example := (by source_fun_prop :
@@ -198,7 +198,7 @@ example : HasProgramInO (fun xs : List Bool => let _ys := recursive xs; xs) hole
     (fun _ => 0) := by
   fill_hole program in source_fun_prop
 
-/-- error: source translation: `ComplexityTest.SourceTranslation.SpecComparison.recursive` needs a registered implementation (choose replacement source with `via`, or register a function equality with `[program]`) -/
+/-- error: source translation: `ComplexityTest.SourceTranslation.SpecComparison.recursive` needs a registered implementation (register one with `[program]`, or list an equation for it in `source_fun_prop [...]`) -/
 #guard_msgs in
 example : HasProgramInO recursive hole(⊢ program) (fun _ => 1) (fun _ => 1) := by
   fill_hole program in source_fun_prop
@@ -247,7 +247,7 @@ example :
   source_fun_prop
 
 theorem branch_fdtisp : branch ∈ FDTISP .tree (fun n => n) (fun n => n) := by
-  model_fun_prop
+  model_fun_prop [branch]
 
 -- The condition is charged, and only the selected branch contributes its running time.
 example {α β : Type*} [UniqueEncoding Tree α] [UniqueEncoding Tree β]
@@ -262,7 +262,7 @@ example {α β : Type*} [UniqueEncoding Tree α] [UniqueEncoding Tree β]
 def conditionalReverse {α : Type*} (x : Bool × List α) : List α :=
   if x.1 then x.2.reverse else x.2 ++ x.2
 
-def hasProgramInO_branch := (by source_fun_prop : HasProgramInO branch _ _ _)
+def hasProgramInO_branch := (by source_fun_prop [branch] : HasProgramInO branch _ _ _)
 
 attribute [local program] hasProgramInO_branch
 
@@ -290,7 +290,7 @@ def emitGate
     ℕ × CNF ℕ :=
   (x.2.2.2 + 1, gateClauses x)
 
-example := (by source_fun_prop :
+example := (by source_fun_prop [emitGate] :
     HasProgramInO emitGate _ _ _)
 
 theorem emitGate_fdtisp : emitGate ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
@@ -302,7 +302,7 @@ theorem emitGate_fdtisp : emitGate ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n
     (hn.add_same (Dominated.const_of_pos _ hS)).mono_left fun x => size_encode_nat_succ_le x.2.2.2
   have hg : Dominated (fun x => ⌜gateClauses x⌝ₜ.size) S :=
     Dominated.of_le_mul _ gateClauses_size_le
-  model_fun_prop
+  model_fun_prop [emitGate]
   all_goals
     simp only [pow_one, size_encode_prod,
       Dominated.add_iff, Dominated.max_iff]
@@ -322,7 +322,7 @@ def tailOrEmpty {α : Type*} : List α → List α
     HasProgramIn (tailOrEmpty (α := α)) hole(⊢ program) IsO(fun _ => 1)
       IsO(fun xs => ⌜xs⌝ₜ.size) := by
   abstract_hole program using programTailOrEmpty
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [tailOrEmpty]
 
 example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
     HasProgramInO (fun xs : List α => (tailOrEmpty xs).reverse) _ _ _)
@@ -355,19 +355,19 @@ def taggedReverse : Tagged (List Bool) → List Bool
   | .one xs => xs.reverse
   | .both _ ys => ys.reverse
 
-example := (by source_fun_prop :
+example := (by source_fun_prop [taggedReverse] :
     HasProgramInO taggedReverse _ _ _)
 
 def swapIf {α : Type*} (x : Bool × α × α) : α × α :=
   if x.1 then (x.2.2, x.2.1) else x.2
 
-example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
+example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop [optionPair] :
     HasProgramInO (optionPair (α := α)) _ _ _)
 
-example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
+example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop [taggedSwap] :
     HasProgramInO (taggedSwap (α := α)) _ _ _)
 
-example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
+example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop [swapIf] :
     HasProgramInO (swapIf (α := α)) _ _ _)
 
 -- The same callback is compiled once and used for every element.
@@ -410,12 +410,12 @@ example (_f : Bool → Bool) : True := by
 def foldReverse {α : Type*} (xs : List α) : List α :=
   xs.foldl (fun acc x => x :: acc) []
 
-example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
+example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop [foldReverse] :
     HasProgramInO (foldReverse (α := α)) _ _ _)
 
 theorem foldReverse_fdtisp {α : Type*} [UniqueEncoding Tree α] :
     foldReverse (α := α) ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
-  model_fun_prop
+  model_fun_prop [foldReverse]
 
 def collectStep {α : Type*} (acc : List α) (x : α) := x :: acc
 
@@ -475,7 +475,7 @@ def repeatFlag (x : Bool × List Unit) : List Bool := x.2.map (fun _ => x.1)
 -- The linear growth of a map whose callback returns a captured flag is settled without the
 -- user. Guards the rules for list sums and mapped lists registered with `@[dominated_traversal]`.
 theorem repeatFlag_fdtisp : repeatFlag ∈ FDTISP .tree (fun n => n) (fun n => n) := by
-  model_fun_prop
+  model_fun_prop [repeatFlag]
 
 -- Imported public exits retain the selected implementations and their callback specifications.
 theorem gateClauses_fdtisp {α : Type*} [UniqueEncoding Tree α] :

@@ -63,7 +63,7 @@ private def uncertified : List Bool → List Bool
 
 -- Encoded results report the unsupported source operation, not its encoder.
 /--
-error: source translation: `ComplexityTest.SourceTranslation.Search.uncertified` needs a registered implementation (choose replacement source with `via`, or register a function equality with `[program]`)
+error: source translation: `ComplexityTest.SourceTranslation.Search.uncertified` needs a registered implementation (register one with `[program]`, or list an equation for it in `source_fun_prop [...]`)
 source path: fun xs => ⌜uncertified xs⌝ₜ → fun xs => uncertified xs
 -/
 #guard_msgs in
@@ -150,7 +150,7 @@ private def duplicateBranch (x : Bool × Bool) :=
 example : ∃ q u, HasProgramInO duplicateBranch q (fun _ => 1) u := by
   refine ⟨?q, ?u, ?h⟩
   case h =>
-    source_fun_prop
+    source_fun_prop [duplicateBranch]
 
 example {program : Value → Code Value} {t p : Bool → ℕ}
     (_selected : HasProgramInO duplicate program t p) : True := by
@@ -158,7 +158,7 @@ example {program : Value → Code Value} {t p : Bool → ℕ}
     have : ∃ q u, HasProgramInO duplicateBranch q (fun _ => 1) u := by
       refine ⟨?q, ?u, ?h⟩
       case h =>
-        source_fun_prop
+        source_fun_prop [duplicateBranch]
         done
   trivial
 
@@ -206,9 +206,9 @@ private def branches (x : Bool × List Bool) : List Bool :=
 #guard_msgs in
 set_option source.maxSteps 5 in
 example : HasProgramInO branches hole(⊢ program) (fun _ => 1) (fun _ => 1) := by
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [branches]
 
-example := (by source_fun_prop : HasProgramInO branches _ _ _)
+example := (by source_fun_prop [branches] : HasProgramInO branches _ _ _)
 
 private opaque unavailable : Bool → Bool
 private def twice (x : Bool) := unavailable (unavailable x)
@@ -221,7 +221,7 @@ private def twice (x : Bool) := unavailable (unavailable x)
 
 -- A temporary local callback cannot populate a sibling premise's cache.
 example : True := by
-  fail_if_success have := (by source_fun_prop : HasProgramInO twice _ _ _)
+  fail_if_success have := (by source_fun_prop [twice] : HasProgramInO twice _ _ _)
   trivial
 
 end SharedSession

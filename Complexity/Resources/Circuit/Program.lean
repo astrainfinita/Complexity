@@ -34,7 +34,7 @@ theorem gateClauses_size_le {α : Type*} [UniqueEncoding Tree α]
     HasProgramIn (gateClauses (α := α)) hole(⊢ program) IsO(fun _ => 1)
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programGateClauses
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [gateClauses, CNF.ofGate]
 
 /-- Add a gate's clauses to the reversed clause accumulator. -/
 def accumulateGate
@@ -54,7 +54,7 @@ abbrev AccumulateInput := CNF ℕ ×
     Dominated.of_le_mul 3 (fun x => by
       simpa only [gateClauses, Nat.mul_one] using
         CNF.length_ofGate_le x.2.2.1 x.2.2.2.1.get x.2.2.2.2)
-  fill_hole program in source_fun_prop (disch := dominated [gateClauses_size_le])
+  fill_hole program in source_fun_prop (disch := dominated [gateClauses_size_le]) [accumulateGate]
 
 /-- Output size is an ordinary property of the list fold, independent of its certification. -/
 theorem accumulateGate_size (input : CNF ℕ ×
@@ -82,7 +82,7 @@ def circuitStep (input : TseitinState) : TseitinState :=
   refine HasProgramInO.toHasProgramIn ?_
   fill_hole program in
     source_fun_prop (disch := dominated [accumulateGate_size, gateClauses_size_le,
-      size_encode_nat_succ_le])
+      size_encode_nat_succ_le]) [circuitStep]
 
 /-- Whether the circuit still has a gate to process. -/
 def circuitContinues (input : TseitinState) : Bool :=
@@ -138,12 +138,12 @@ theorem tseitinLoop_state_size (x y : TseitinState)
 @[program] theorem hasProgramIn_circuitContinues :
     HasProgramIn circuitContinues hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programCircuitContinues
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [circuitContinues]
 
 @[program] theorem hasProgramIn_circuitFinish :
     HasProgramIn circuitFinish hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programCircuitFinish
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [circuitFinish]
 
 theorem circuitStep_circuit_size_lt
     (x : TseitinState) (ht : circuitContinues x = true) :
@@ -189,8 +189,7 @@ growths, do not depend on the number of inputs `n`. -/
     HasProgramIn (fun input : Σ n, Circuit .booleanAlgebra n 1 => input.2.tseitin)
       hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size ^ 2) IsO(fun x => ⌜x⌝ₜ.size ^ 2) := by
   abstract_hole program using programTseitin
-  fill_hole program in source_fun_prop via (fun input => tseitinLoop input [])
-  case source_eq => exact funext fun input => (tseitinLoop_nil input).symm
+  fill_hole program in source_fun_prop [← tseitinLoop_nil]
 
 theorem _root_.Complexity.Circuit.tseitin_fp :
     (fun input : Σ n, Circuit .booleanAlgebra n 1 => input.2.tseitin) ∈ FP .sizeCostTree := by

@@ -215,14 +215,27 @@ namespace Complexity.TreeProgram.Source
 
 open Internal (HasProgramInO)
 
+/-- What the user lists for a translation request, as `source_fun_prop [f, (· == ·), h, ← h', hg]`:
+definitions to unfold, class methods among them by name or notation, equations to rewrite calls
+with and implementations to use (`withListed`). -/
+syntax sourceEntries := " [" withoutPosition(Lean.Parser.Tactic.simpLemma,*,?) "]"
+
 /-- Compose source-function implementations and their growth.
-`via g` translates `g` instead and leaves the equality with the source as a goal;
+`[…]` lists what the translation may use beyond the selected implementations, before them: a
+definition is unfolded one level where it is called, a class method (`BEq.beq` or `(· == ·)`) to the
+field of the instance it is called with, a call matching the left side of a listed equation
+`∀ xs, lhs = rhs` (`←` for the other direction) is replaced by the right side, and a listed
+implementation is used as a local one; an entry that is not used is an error. Any other
+definition, the source function itself included, is unfolded only if it is reducible:
+`source_fun_prop [f]` translates `f` from its definition. That some rules still unfold a definition
+at default transparency without the list (views, and definitions whose value is a constructor) is
+the present state (plan W70).
 `using recursion (…)` and `using loop (…)` compile the source by that method from the given
 callbacks, leaving the method's obligations as goals. The growth comparisons left are closed by
 `dominated` when it closes them completely, or by the discharger given as `(disch := tac)`,
 such as `(disch := dominated [f])`; the others remain as goals. -/
 syntax (name := sourceFunProp) "source_fun_prop" (Lean.Parser.Tactic.discharger)?
-  (" via " term)? : tactic
+  (sourceEntries)? : tactic
 
 open Lean Meta in
 /-- `proof` as a proof of `type`: itself when the types agree reducibly, otherwise an auxiliary
@@ -247,21 +260,66 @@ private def classMethodInfo? (name : Name) : MetaM (Option ProjectionFunctionInf
   return (← getProjectionFnInfo? name).filter (·.fromClass)
 
 open Lean Meta Mathlib.Meta.FunProp in
-/-- Unfold a call `d` of `name` that the search meets: the source function replacing it, and
-whether `name` is a definition this request translates (a root). A root is unfolded to its value,
-which is recorded in turn when it is another definition up to uncurrying. A class method is never
-a root (`Search.Session.roots`): where the source itself is one, it needs a selected
-implementation, and the user gives the source with `via`. That a root, an ordinary definition, is
-unfolded one level automatically is the present state; the plan is that the user names the
-definitions to unfold (plan W30). Any other call is unfolded only as notation (reducible
-definitions), since its cost is that of its own selected implementation. -/
-private def unfoldSource? (session : Search.Session) (d : FunctionData) (name : Name) :
-    MetaM (Option (Lean.Expr × Bool)) := do
+/-- Unfold a call `d` of a definition the user lists for this request: the source function
+replacing the call. A definition is unfolded one level, a recursive one not at all. A class method
+is unfolded as `simp [BEq.beq]` does, at instance transparency, to the field of the instance it is
+called with, at every instance where this exposes a field; elsewhere the call is left to the other
+rules. -/
+private def unfoldListed? (session : Search.Session) (d : FunctionData) :
+    MetaM (Option Lean.Expr) := do
+  let .const name _ := d.fn | return none
+  let some entry := session.definitions.find? name | return none
   let e := Mor.mkAppN d.fn d.args
-  let root := (← session.roots.get).contains name
-  let some body ← (if root then unfoldDefinition? e else withReducible (unfoldDefinition? e))
+  let some body ← if (← classMethodInfo? name).isSome then
+        withReducibleAndInstances (unfoldDefinition? e)
+      else if ← isRecursiveDefinition name then pure none
+      else unfoldDefinition? e
     | return none
-  return some (← mkLambdaFVars #[d.mainVar] body, root)
+  session.used.modify (·.insert entry)
+  return some (← mkLambdaFVars #[d.mainVar] body)
+
+open Lean Meta Mathlib.Meta.FunProp in
+/-- Unfold a call `d` of a definition the user does not list, as notation: only a reducible
+definition, since the cost of any other is that of its own selected implementation. The source
+function replacing the call. -/
+private def unfoldReducible? (d : FunctionData) : MetaM (Option Lean.Expr) := do
+  let some body ← withReducible (unfoldDefinition? (Mor.mkAppN d.fn d.args)) | return none
+  return some (← mkLambdaFVars #[d.mainVar] body)
+
+open Lean Meta Mathlib.Meta.FunProp in
+/-- The first equation the user lists for this request whose left side matches the call `d`: the
+source function given by its right side, and the equation of that function with the call's. As a
+selected implementation is, an equation is found by the keys of its left side and compared with the
+call at instance transparency (`Search.matchRegistered`). Without the keys an equation could match
+its own right side: `max n m` agrees with `if n ≤ m then m else n` at instance transparency, so
+`Nat.max_def` would rewrite that `if` again. As with `simp`, the call may pass more arguments
+than the left side has, so that an equation of functions `f = g` is used at `f a b`; and an equation
+with an argument that the call does not determine, such as a hypothesis, or with an instance that
+is not found, does not apply. The arguments of the call take the place of the equation's variables
+in the right side, each as often as its variable occurs there. -/
+private def rewriteListed? (session : Search.Session) (d : FunctionData) :
+    MetaM (Option (Lean.Expr × Lean.Expr)) := do
+  let call := Mor.mkAppN d.fn d.args
+  let candidates := (← session.equations.getMatchWithExtra call).qsort (·.1.2.2 < ·.1.2.2)
+  for ((proof, params, entry), extra) in candidates do
+    let proof := proof.instantiateLevelParams params (← params.mapM fun _ => mkFreshLevelMVar)
+    let result ← commitWhenSome? do
+      let (xs, binders, type) ← forallMetaTelescope (← inferType proof)
+      let some (_, lhs, rhs) := type.eq? | return none
+      unless ← Search.matchRegistered lhs (call.stripArgsN extra) do return none
+      synthAppInstances `source_fun_prop default xs binders (synthAssignedInstances := false)
+        (allowSynthFailures := true)
+      -- The arguments of the call beyond the left side.
+      let rest := call.getBoundedAppArgs extra
+      let proof ← instantiateMVars (← rest.foldlM mkCongrFun (proof.beta xs))
+      if proof.hasExprMVar then return none
+      let source ← mkLambdaFVars #[d.mainVar] ((← instantiateMVars rhs).beta rest)
+      let h ← mkFunExt (← mkLambdaFVars #[d.mainVar] (← mkEqSymm proof))
+      return some (source, ← mkExpectedTypeHint h (← mkEq source (← d.toExpr)))
+    if result.isSome then
+      session.used.modify (·.insert entry)
+      return result
+  return none
 
 open Lean Meta in
 /-- A program request whose program and growth are left to the selected rules. -/
@@ -686,28 +744,6 @@ private def codesComposition (search : Lean.Expr → FunPropM (Option Result))
     | none => mkAppM ``Dominated.refl #[growth]
   return some ⟨← mkAppM ``HasProgramInO.mono #[result, comparisons[0]!, comparisons[1]!]⟩
 
-open Lean Meta in
-/-- Record the definition a source function is, up to eta, uncurrying and an encoder: `g`,
-`fun x => g x.1 x.2` or `fun x => ⌜g x⌝ₜ`, whose explicit arguments are the input or its
-projections. Calling `g` on anything else is a use of `g`, which needs its own selected
-implementation. A class method is not recorded: it is never a root (`Search.Session.roots`), and
-where the source is one, the user gives the source with `via`. That a recorded definition is
-unfolded automatically is the present state; the plan is that the user names the definitions to
-unfold (plan W30). -/
-def addSourceRoot (session : Search.Session) (f : Lean.Expr) : MetaM Unit := do
-  let record (name : Name) : MetaM Unit := do
-    if (← classMethodInfo? name).isNone then session.roots.modify (·.insert name)
-  if let some name := f.eta.getAppFn.constName? then
-    return ← record name
-  lambdaTelescope f fun xs body => do
-    let body := if body.isAppOfArity ``UniqueEncoding.encode 4 then body.appArg! else body
-    let some name := body.getAppFn.constName? | return
-    let #[x] := xs | return
-    let info ← getFunInfoNArgs body.getAppFn body.getAppNumArgs
-    for arg in body.getAppArgs, param in info.paramInfo do
-      if param.isExplicit && !Search.isProjectionOf (← getEnv) x arg then return
-    record name
-
 open Lean Meta Mathlib.Meta.FunProp in
 /-- Whether a call passes a value whose type depends on the input, as the list in `lenOf x.2` at
 `x : Σ n, List (Fin n)`. Instances, proofs and functions do not count: the instance of
@@ -726,18 +762,27 @@ implementation that applies. A class method is named with the type of its instan
 type mentions no local variable, as `` `BEq.beq` at `BEq (Fin 3)` ``; otherwise it would show the
 search's own names for the input. Where the call passes a value whose type depends on the input,
 an implementation selected at each fixed index does not apply, and the message says which kind is
-needed. -/
-private def selectionMessage (d : FunctionData) (name : Lean.Name) : MetaM Lean.MessageData := do
+needed. The hint names what the user can list instead: the definition to unfold it, or for a
+class method the method, unfolded at every instance, or an equation for it; only an equation where
+the definition is `listed` already and did not unfold here, as a class method does not where its
+instance is a variable. -/
+private def selectionMessage (d : FunctionData) (name : Lean.Name) (listed : Bool) :
+    MetaM Lean.MessageData := do
   let mut atType := m!""
+  let mut hint := m!"unfold it with `source_fun_prop [{.ofConstName name}]`"
   if let some info ← classMethodInfo? name then
+    hint := m!"list `{.ofConstName name}` or an equation for it in `source_fun_prop [...]`"
     if h : info.numParams < d.args.size then
       let type ← instantiateMVars (← inferType d.args[info.numParams].expr)
       unless type.hasFVar || type.hasMVar do atType := m!" at `{toString (← ppExpr type)}`"
+  if listed then
+    hint := m!"list an equation for it in `source_fun_prop [...]`: `{.ofConstName name}` is \
+      listed, but does not unfold here"
   let kind := if ← passesIndexedValue d then " with the index in its input: the type of its \
     argument depends on the input here, and an implementation at each fixed index does not apply"
     else ""
   return m!"source translation: `{.ofConstName name}`{atType} needs a selected implementation\
-    {kind} (register one with `[program]`, or choose replacement source with `via`)"
+    {kind} (register one with `[program]`, or {hint})"
 
 open Lean Meta Elab Tactic Mathlib.Meta.FunProp in
 private partial def sourceSearch (session : Search.Session)
@@ -808,6 +853,22 @@ private partial def sourceSearch (session : Search.Session)
       if d.isIdentityFun then return ← Search.lambdaRules search decl .id target
       if d.isConstantFun then
         if let some r ← Search.lambdaRules search decl .const target then return some r
+      -- What the user lists for the request comes before the selected implementations: a listed
+      -- equation whose left side is the call replaces it by its right side; a listed definition is
+      -- unfolded.
+      if goal.isAppOfArity ``HasProgramInO 8 then
+        if let some (f, h) ← rewriteListed? session d then
+          -- An equation whose right side leads back to its left side is applied without end. The
+          -- recursion depth bounds this, as it bounds `simp` with such an equation. Where the
+          -- search returns to a source under way, nothing more specific is recorded, and the
+          -- failure names the right side; the report adds the path below the request.
+          let some r ← mapMetaM withIncRecDepth (search (target.setArg decl.funArgId f)) |
+            session.reject ancestors m!"source translation: no implementation for the right side \
+              of a listed equation, `{f}`"
+            return none
+          return some ⟨← mkAppM ``HasProgramInO.congr #[r.proof, h]⟩
+      if let some f ← unfoldListed? session d then
+        return ← search (target.setArg decl.funArgId f)
       let candidates ← Search.functionTheorems decl d
       let env ← getEnv
       -- This driver owns every stage; queries and certificate adapters do not schedule work.
@@ -843,7 +904,7 @@ private partial def sourceSearch (session : Search.Session)
       -- An encoder describes representation; unfolding it does not select an algorithm.
       if d.fn.isConstOf ``UniqueEncoding.encode then
         session.reject ancestors m!"source translation: no implementation for the encoded result; \
-          register a function equality with `[program]`"
+          register one with `[program]`"
         return none
       let decomposition ← d.decomposition
       let dependent : MetaM Bool := d.args.anyM fun arg => do
@@ -866,12 +927,11 @@ private partial def sourceSearch (session : Search.Session)
           session.reject ancestors (Search.recursionMessage name)
           return none
         unless (← getMatcherInfo? name).isSome do
-          if let some (f, root) ← unfoldSource? session d name then
-            -- A source that is another definition up to uncurrying is translated as that one.
-            if root then addSourceRoot session f
-            return ← sourceSearch session ancestors (target.setArg decl.funArgId f)
+          if let some f ← unfoldReducible? d then
+            return ← search (target.setArg decl.funArgId f)
           if (← getConstInfo name).isDefinition then
-            session.reject ancestors (← selectionMessage d name)
+            session.reject ancestors
+              (← selectionMessage d name (session.definitions.contains name))
             return none
       if let .comp outer inner := decomposition then
         if let some r ← Search.lambdaRules search decl .comp target
@@ -887,12 +947,12 @@ private def sourceContext : MetaM Mathlib.Meta.FunProp.Context := do
   return { disch := tacticToDischarge tactic, config }
 
 open Lean Meta Elab Tactic Mathlib.Meta.FunProp in
-/-- Certify a callback named in a method syntax completely, sharing the method's session. -/
+/-- Certify a callback named in a method syntax completely, sharing the method's session and so
+what the user lists for the request. -/
 def certifyCallback (session : Search.Session) (method name : Name) (callback : Lean.Expr) :
     TacticM Lean.Expr := do
   if callback.hasExprMVar then
     throwError "source {method}: provide a concrete `{name}` callback"
-  addSourceRoot session callback
   session.failure.set none
   let some proof ← sourceQuery (sourceSearch session #[]) (← sourceContext)
       (← programGoal callback) |
@@ -926,43 +986,132 @@ def withComposedLocals (translate : TacticM (List MVarId)) : TacticM (List MVarI
   replaceMainGoal [goal]
   (← translate).mapM fun g => fvars.foldrM (fun f g => g.tryClear f) g
 
+open Lean in
+/-- What an entry listed for a request is (`withListed`). -/
+private inductive Listed where
+  /-- A definition to unfold where it is called. -/
+  | definition (name : Name)
+  /-- An implementation, in the form the translation composes. -/
+  | implementation (value : Lean.Expr)
+  /-- A proof of `∀ xs, lhs = rhs`, used from left to right, with the universe parameters it is
+  stated in. -/
+  | equation (proof : Lean.Expr) (params : List Name)
+
+open Lean Meta in
+/-- What a listed proof `proof`, written `term` and stated in the universe parameters `params`, is
+by its statement: an implementation, or an equation, read from right to left with `reverse`
+(`withListed`). -/
+private def listedProof (term : Lean.Syntax) (reverse : Bool) (proof : Lean.Expr)
+    (params : List Name) : MetaM Listed := do
+  if ← forallTelescope (← inferType proof) fun _ body =>
+      return body.isAppOf ``HasProgramIn || body.isAppOf ``HasProgramInO then
+    if reverse then throwError "source translation: `←` applies to an equation, not to `{term}`"
+    let proof := proof.instantiateLevelParams params (← params.mapM fun _ => mkFreshLevelMVar)
+    return .implementation (← forallTelescope (← inferType proof) fun xs _ => do
+      let some h ← composedProgram? (mkAppN proof xs) |
+        throwError "source translation: `{term}` is not an implementation"
+      mkLambdaFVars xs h)
+  let proof ← forallTelescope (← inferType proof) fun xs body => do
+    unless body.isAppOfArity ``Eq 3 do throwError "source translation: `{term}` is neither a \
+      definition, an implementation nor an equation"
+    if reverse then mkLambdaFVars xs (← mkEqSymm (mkAppN proof xs)) else pure proof
+  return .equation proof params
+
+open Lean Meta Elab in
+/-- Read an entry `[←] t` of `source_fun_prop [...]` by what `t` is (`withListed`): a definition,
+named or given by notation, or a proof. -/
+private def elabListed (entry : Lean.Syntax) : TermElabM Listed := withRef entry do
+  unless (entry.getArg 0).isNone do
+    throwError "source translation: `↓` and `↑` do not apply to a listed entry"
+  let reverse := !(entry.getArg 1).isNone
+  let term := entry.getArg 2
+  match ← Term.resolveId? term (withInfo := true) <|> Term.elabCDotFunctionAlias? ⟨term⟩ with
+  | some (.const name _) =>
+    let info ← getConstInfo name
+    if ← isProp info.type then
+      return ← listedProof term reverse (mkConst name (info.levelParams.map mkLevelParam))
+        info.levelParams
+    if reverse then throwError "source translation: `←` applies to an equation, not to `{name}`"
+    unless info.isDefinition do
+      throwError "source translation: `{name}` is neither a definition nor a proof"
+    return .definition name
+  | some e => listedProof term reverse e []
+  | none =>
+    let e ← Term.withoutErrToSorry <| Term.elabTerm term none
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let r ← abstractMVars (← instantiateMVars e)
+    listedProof term reverse r.expr r.paramNames.toList
+
+open Lean Meta in
+/-- The session of a request listing `listed`, and the implementations among them with their
+positions, to be added as local hypotheses (`withListed`). -/
+private def listedSession (listed : Array Listed) :
+    MetaM (Search.Session × Array (Hypothesis × Nat)) := do
+  let mut definitions := {}
+  let mut equations := {}
+  let mut hypotheses := #[]
+  for (entry, i) in listed.zipIdx do
+    match entry with
+    | .definition name =>
+      -- Of a definition listed twice, the later entry is the one not used.
+      unless definitions.contains name do definitions := definitions.insert name i
+    | .equation proof params =>
+      let keys ← withNewMCtxDepth do
+        let (_, _, type) ← forallMetaTelescope (← inferType proof)
+        DiscrTree.mkPath type.appFn!.appArg!
+      equations := equations.insertKeyValue keys (proof, params, i)
+    | .implementation value =>
+      hypotheses := hypotheses.push
+        ({ userName := ← mkFreshUserName `listed, type := ← inferType value, value }, i)
+  return (← Search.Session.create definitions equations, hypotheses)
+
+open Lean Meta Elab Tactic in
+/-- Translate the main goal by `translate` with what the user lists for the request in `entries`,
+read by what each one is: an implementation (a `HasProgramIn` or `HasProgramInO` statement) is added
+as a local hypothesis in the form the translation composes, and so is tried as one; a definition,
+named or given as the notation of a class method (`(· == ·)`), is unfolded where it is called
+(`Search.Session.definitions`); an equation `∀ xs, lhs = rhs`, or `rhs = lhs` with `←`, replaces a
+call matching its left side (`Search.Session.equations`), an equation of functions `f = g` being
+used where `f` is applied. An entry that the translation does not use is an error: an implementation
+that the result does not contain, or another entry that was never applied (one applied only in an
+attempt given up later counts as used). The hypotheses are cleared from the goals left. -/
+private def withListed (entries : Array Lean.Syntax)
+    (translate : Search.Session → TacticM (List MVarId)) : TacticM (List MVarId) :=
+    withMainContext do
+  let (session, hypotheses) ← listedSession (← entries.mapM fun entry => elabListed entry)
+  let (fvars, goal) ← (← getMainGoal).assertHypotheses (hypotheses.map (·.1))
+  replaceMainGoal [goal]
+  let obligations ← translate session
+  -- An implementation is used where the result contains it.
+  let proof ← instantiateMVars (.mvar goal)
+  for ((_, i), fvar) in hypotheses.zip fvars do
+    if proof.containsFVar fvar then session.used.modify (·.insert i)
+  let used ← session.used.get
+  for (entry, i) in entries.zipIdx do
+    unless used.contains i do throwErrorAt entry "source translation: `{entry}` is not used"
+  obligations.mapM fun g => fvars.foldrM (fun f g => g.tryClear f) g
+
 open Lean Meta Elab Tactic Mathlib.Meta.FunProp in
 /-- Translate the main `HasProgramInO` goal and return the remaining obligations. -/
-private def proveSource (replacement : Option Term := none) : TacticM (List MVarId) :=
+private def proveSource (session : Search.Session) : TacticM (List MVarId) :=
     withComposedLocals <| withMainContext do
   let goal ← getMainGoal
   let saved ← saveState
-  let session ← Search.Session.create
   let context ← sourceContext
   try
     let original := (← instantiateMVars (← goal.getType)).consumeMData
     unless original.isAppOfArity ``HasProgramInO 8 do
       throwError "source_fun_prop expects a HasProgramIn goal, got {original}"
-    let f := original.getAppArgs[4]!
-    let (source, equality) ← match replacement with
-      | none => pure (f, none)
-      | some replacement =>
-        let g ← elabSourceTerm replacement (← inferType f)
-        Term.synthesizeSyntheticMVarsNoPostponing
-        let g ← instantiateMVars g
-        if g.hasExprMVar then
-          throwError "provide a concrete source function after `via`"
-        let h ← mkFreshExprSyntheticOpaqueMVar (← mkEq f g) (tag := `source_eq)
-        pure (g, some h)
-    addSourceRoot session source
     let growth ← mkArrow original.getAppArgs[0]! (mkConst ``Nat)
     -- The requested program, like the growth, is compared with the produced one at the end.
     let program ← mkFreshExprMVar (← inferType original.getAppArgs[5]!)
-    let target := (original.setArg 4 source).setArg 5 program
+    let target := original.setArg 5 program
       |>.setArg 6 (← mkFreshExprMVar growth) |>.setArg 7 (← mkFreshExprMVar growth)
     let some result ← sourceQuery (sourceSearch session #[]) context target |
       session.report
-    let result ← match equality with
-      | none => pure result
-      | some h => mkAppM ``HasProgramInO.congr #[result, ← mkEqSymm h]
     let obligations ← finishProgram goal result
     replaceMainGoal []
-    return equality.toList.map (·.mvarId!) ++ obligations
+    return obligations
   catch ex =>
     saved.restore
     throw ex
@@ -977,8 +1126,8 @@ syntax "recursion" " (" &"test" " := " term ")" " (" &"next" " := " term ")"
   " (" &"measure" " := " term ")" " (" &"decreases" " := " term ")" : sourceRecursion
 
 open Lean Meta Elab Tactic Mathlib.Meta.FunProp in
-private def proveRecursion (method : TSyntax `sourceRecursion) : TacticM (List MVarId) :=
-    withComposedLocals <| withMainContext do
+private def proveRecursion (method : TSyntax `sourceRecursion) (session : Search.Session) :
+    TacticM (List MVarId) := withComposedLocals <| withMainContext do
   let `(sourceRecursion| recursion (test := $test) (next := $next)
     (finish := $finish) (resume := $resume) (measure := $measure) (decreases := $decreases)) :=
     method | throwUnsupportedSyntax
@@ -1011,7 +1160,6 @@ private def proveRecursion (method : TSyntax `sourceRecursion) : TacticM (List M
     fields[index]!.mvarId!.assign h
     obligations := obligations ++ [h.mvarId!]
   let r ← instantiateMVars r
-  let session ← Search.Session.create
   let certify := certifyCallback session `recursion
   let hc ← certify `test (← instantiateMVars fields[3]!)
   let hs ← certify `next (← instantiateMVars fields[4]!)
@@ -1135,53 +1283,47 @@ def modelFunProp (disch : Option (TSyntax ``Lean.Parser.Tactic.discharger))
   try modelFunPropCore disch translate
   catch ex => saved.restore; throw ex
 
-open Lean Meta Elab Tactic in
-elab_rules : tactic
-  | `(tactic| source_fun_prop $[$disch]? $[via $replacement]?) => do
-    -- Growth predicates are met by the translated growths.
-    if (← instantiateMVars (← getMainTarget)).consumeMData.isAppOf ``HasProgramIn then
-      return ← modelFunProp disch (proveSource replacement)
-    let obligations ← dischargeGrowth disch (← proveSource replacement)
-    setGoals (obligations ++ (← getGoals))
+open Lean Elab Tactic in
+/-- Run `source_fun_prop`, or `model_fun_prop` if `model`, from its syntax `stx`, whose arguments 1
+and 2 are the optional `(disch := tac)` and `[...]`: translate the main goal by `translate` with
+what the entries list (`withListed`). A `HasProgramIn` goal or a model bound is reduced to its
+implementation first (`modelFunProp`); the growth goals left pass through `dischargeGrowth` with the
+discharger. -/
+def evalSourceFunProp (model : Bool) (stx : Syntax)
+    (translate : Search.Session → TacticM (List MVarId)) : TacticM Unit := do
+  let disch := (stx.getArg 1).getOptional?.map (⟨·⟩)
+  let entries := (stx.getArg 2).getOptional?.elim #[] (·.getArg 1 |>.getSepArgs)
+  let translate := withListed entries translate
+  -- Growth predicates are met by the translated growths.
+  if model || (← instantiateMVars (← getMainTarget)).consumeMData.isAppOf ``HasProgramIn then
+    return ← modelFunProp disch translate
+  let obligations ← dischargeGrowth disch (← translate)
+  setGoals (obligations ++ (← getGoals))
 
 /-- Reduce a model time-space bound of a source function to its translation and arithmetic goals;
 the options and methods are those of `source_fun_prop`, and the growth comparisons left are
 discharged as there. -/
 syntax (name := modelFunPropStx) "model_fun_prop" (Lean.Parser.Tactic.discharger)?
-  (" via " term)? : tactic
+  (sourceEntries)? : tactic
 
 open Lean Elab Tactic in
-elab_rules : tactic
-  | `(tactic| model_fun_prop $[$disch]? $[via $replacement]?) =>
-    modelFunProp disch (proveSource replacement)
+/-- The tactics `source_fun_prop` and `model_fun_prop` without a method. -/
+@[tactic sourceFunProp, tactic modelFunPropStx]
+def evalFunProp : Tactic := fun stx =>
+  evalSourceFunProp (stx.isOfKind ``modelFunPropStx) stx proveSource
 
 @[tactic_alt modelFunPropStx]
-syntax "model_fun_prop" (Lean.Parser.Tactic.discharger)? " using " sourceRecursion : tactic
+syntax (name := modelFunPropRecursion) "model_fun_prop" (Lean.Parser.Tactic.discharger)?
+  (sourceEntries)? " using " sourceRecursion : tactic
 @[tactic_alt sourceFunProp]
-syntax "source_fun_prop" (Lean.Parser.Tactic.discharger)? " using " sourceRecursion : tactic
+syntax (name := sourceFunPropRecursion) "source_fun_prop" (Lean.Parser.Tactic.discharger)?
+  (sourceEntries)? " using " sourceRecursion : tactic
 
 open Lean Elab Tactic in
-elab_rules : tactic
-  | `(tactic| model_fun_prop $[$disch]? using $method:sourceRecursion) =>
-    modelFunProp disch (proveRecursion method)
-  | `(tactic| source_fun_prop $[$disch]? using $method:sourceRecursion) => do
-    if (← instantiateMVars (← getMainTarget)).consumeMData.isAppOf ``HasProgramIn then
-      return ← modelFunProp disch (proveRecursion method)
-    let obligations ← dischargeGrowth disch (← proveRecursion method)
-    setGoals (obligations ++ (← getGoals))
-open Lean Meta in
-private def withSourceEncodings (parameters : List Lean.Expr) (action : MetaM Unit) :
-    MetaM Unit := do
-  match parameters with
-  | [] => action
-  | parameter :: rest =>
-    if (← inferType parameter).isSort && !(← isProp parameter) then
-      let type ← mkAppM ``UniqueEncoding #[mkConst ``Tree, parameter]
-      if (← synthInstance? type).isNone then
-        withLocalDecl `sourceEncoding .instImplicit type fun _ =>
-          withSourceEncodings rest action
-      else withSourceEncodings rest action
-    else withSourceEncodings rest action
+/-- The tactics `source_fun_prop` and `model_fun_prop` with `using recursion (…)`. -/
+@[tactic sourceFunPropRecursion, tactic modelFunPropRecursion]
+def evalFunPropRecursion : Tactic := fun stx =>
+  evalSourceFunProp (stx.isOfKind ``modelFunPropRecursion) stx (proveRecursion ⟨stx.getArg 4⟩)
 
 open Lean Meta Mathlib.Meta.FunProp in
 /-- Select the implementation `name` for later translations, as `kind`: as a function theorem of
@@ -1192,12 +1334,11 @@ private def addSelected (name : Name) (kind : AttributeKind) : MetaM Unit := do
   addTheorem name kind
   Search.addSourcePattern name kind
 
-/-- Select the program of a function for later translations: either a named implementation, or
-the implementation of an equality's right-hand side for its left-hand side. Local and scoped
-registrations use `fun_prop`. -/
+/-- Select the program of a function for later translations: a named implementation, a theorem
+concluding `HasProgramIn` or `HasProgramInO`. Local and scoped registrations use `fun_prop`. -/
 syntax (name := programAttribute) "program" : attr
 
-open Lean Meta Elab Tactic Mathlib.Meta.FunProp in
+open Lean Meta Elab Mathlib.Meta.FunProp in
 initialize registerBuiltinAttribute {
   name := `programAttribute
   descr := "select the program of a function for later translations"
@@ -1225,35 +1366,7 @@ initialize registerBuiltinAttribute {
           return type.isAppOfArity ``HasProgramInO 8 then
         addSelected name kind
         return
-      let equality := mkConst name (info.levelParams.map mkLevelParam)
-      forallTelescope info.type fun parameters type =>
-        withSourceEncodings parameters.toList do
-          for parameter in parameters do
-            let parameterDecl ← parameter.fvarId!.getDecl
-            if !parameterDecl.binderInfo.isInstImplicit && (← isProp parameterDecl.type) then
-              throwError "`program` needs an unconditional function equality; \
-                use a local `via` proof for a replacement depending on a hypothesis"
-          let some (_, _, g) := type.eq? |
-            throwError "`program` expects a function equality or a named implementation"
-          unless (← whnf (← inferType g)).isForall do
-            throwError "`program` expects a function equality; use `funext` for pointwise equations"
-          let goal ← mkFreshExprSyntheticOpaqueMVar (← programGoal g)
-          let action : TermElabM Unit := do
-            discard <| Tactic.run goal.mvarId! do
-              discard <| proveSource
-          discard <| action.run {} {}
-          let proof ← instantiateMVars goal
-          if proof.hasExprMVar || proof.hasSorry then
-            throwError "the selected implementation has unfinished obligations"
-          let result ← mkAppM ``HasProgramInO.congr
-            #[proof, ← mkEqSymm (mkAppN equality parameters)]
-          let certificate ← withoutExporting do
-            let certificate ← mkFreshUserName (name ++ `sourceProgram)
-            let closure ← Closure.mkValueTypeClosure (← inferType result) result false
-            addDecl <| .thmDecl { name := certificate, type := closure.type, value := closure.value
-                                  levelParams := closure.levelParams.toList }
-            pure certificate
-          addSelected certificate kind
+      throwError "`program` expects a named implementation"
     catch ex =>
       setEnv saved
       throw ex

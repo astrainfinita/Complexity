@@ -23,7 +23,7 @@ theorem BitList.hasProgramIn_toTreeStep :
     HasProgramIn (fun x : List Tree × Bool => toTreeStep x.1 x.2) hole(⊢ program)
       IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programToTreeStep
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [BitList.toTreeStep]
 
 attribute [local program] BitList.hasProgramIn_toTreeStep in
 /-- Reading a bit string as a tree takes time and peak linear in its code. -/
@@ -49,9 +49,10 @@ attribute [local program] BitList.hasProgramIn_toTreeStep in
   -- open (plan W87). This is the current workaround, not a decision.
   have hhead : HasProgramIn (fun stack : List Tree => stack.headD .nil) hole(⊢ head)
       IsO(fun _ => 1) IsO(fun stack => ⌜stack⌝ₜ.size) := by
-    fill_hole head in source_fun_prop via
-      (fun stack : List Tree => match stack with | t :: _ => t | [] => .nil)
-    case source_eq => funext stack; cases stack <;> rfl
-  fill_hole program in source_fun_prop
+    have h (stack : List Tree) :
+        stack.headD .nil = match stack with | t :: _ => t | [] => .nil := by
+      cases stack <;> rfl
+    fill_hole head in source_fun_prop [h]
+  fill_hole program in source_fun_prop [BitList.toTree]
 
 end Complexity

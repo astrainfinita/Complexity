@@ -49,7 +49,7 @@ def chunkWork (x : GatherInput) : ℕ :=
 theorem hasProgramIn_advance :
     HasProgramIn advance hole(⊢ program) IsO(chunkWork) IsO(fun x => ⌜x⌝ₜ.size + 10) := by
   abstract_hole program using programAdvance
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [advance]
   all_goals
     apply Dominated.of_le_mul 20
     rintro ⟨tag, _ | ⟨xs, rest⟩, acc⟩
@@ -66,7 +66,7 @@ def gatherCheck (x : GatherInput) := !x.2.1.isEmpty
 theorem hasProgramIn_gatherCheck :
     HasProgramIn gatherCheck hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programGatherCheck
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [gatherCheck]
 
 theorem hasProgramIn_gatherFinish :
     HasProgramIn (fun x : GatherInput => x.2.2) hole(⊢ program) IsO(fun _ => 1)

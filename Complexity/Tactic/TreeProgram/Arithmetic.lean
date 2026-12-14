@@ -40,12 +40,12 @@ def borrowFinish (x : List Bool × List Bool) : List Bool :=
 theorem hasProgramIn_borrowContinues :
     HasProgramIn borrowContinues hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programBorrowContinues
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [borrowContinues]
 
 theorem hasProgramIn_borrowStep :
     HasProgramIn borrowStep hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programBorrowStep
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [borrowStep]
 
 /-- The decrement loop as a source function: the reversed accumulator followed by the decrement of
 the remaining bits; `BitList.decrement` is the case of an empty accumulator. -/
@@ -54,7 +54,7 @@ def borrow (x : List Bool × List Bool) := x.2.reverse ++ BitList.decrement x.1
 theorem hasProgramIn_borrowFinish :
     HasProgramIn borrowFinish hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programBorrowFinish
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [borrowFinish]
 
 
 attribute [local program] hasProgramIn_borrowContinues hasProgramIn_borrowStep
@@ -103,9 +103,8 @@ theorem _root_.Complexity.BitList.hasProgramIn_decrement :
     HasProgramIn BitList.decrement hole(⊢ program) IsO(fun xs => ⌜xs⌝ₜ.size)
       IsO(fun xs => ⌜xs⌝ₜ.size) := by
   abstract_hole program using programDecrement
-  have hb := hasProgramIn_borrow
-  fill_hole program in source_fun_prop via (fun xs => borrow (xs, []))
-  case source_eq => funext xs; simp [borrow]
+  have h (xs : List Bool) : BitList.decrement xs = borrow (xs, []) := by simp [borrow]
+  fill_hole program in source_fun_prop [h, hasProgramIn_borrow]
 
 theorem _root_.Nat.hasProgramIn_pred :
     HasProgramIn Nat.pred hole(⊢ program) IsO(fun n => ⌜n⌝ₜ.size) IsO(fun n => ⌜n⌝ₜ.size) := by
@@ -140,7 +139,7 @@ def carryFinish (x : Bool × List Bool) :=
 theorem hasProgramIn_carryFinish :
     HasProgramIn carryFinish hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programCarryFinish
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [carryFinish]
 
 
 attribute [local program] hasProgramIn_carryFinish
@@ -163,7 +162,7 @@ theorem hasProgramIn_addContinues :
   have hb (f : Bool × List Bool × List Bool × List Bool → Bool) :
       Dominated (fun x => ⌜f x⌝ₜ.size) (fun x => ⌜x⌝ₜ.size) :=
     (Dominated.const_of_pos 3 fun _ => Tree.size_pos _).mono_left fun x => size_encode_bool_le _
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [addContinues]
 
 
 attribute [local program] hasProgramIn_addContinues
@@ -172,7 +171,7 @@ attribute [local program] hasProgramIn_addContinues
 theorem hasProgramIn_addStep :
     HasProgramIn addStep hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programAddStep
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [addStep]
 
 
 attribute [local program] hasProgramIn_addStep
@@ -193,7 +192,7 @@ theorem hasProgramIn_addFinish :
     (fun x : Bool × List Bool × List Bool × List Bool =>
       (x.1, if x.2.1.isEmpty then x.2.2.1 else x.2.1))).trans
       (hcarryInput.max_same hcarryInput)
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [addFinish]
 
 
 attribute [local program] hasProgramIn_addFinish
@@ -241,11 +240,10 @@ theorem hasProgramIn_add :
       IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programAdd
   refine HasProgramInO.toHasProgramIn ?_
-  have hadd := hasProgramIn_addResult.toHasProgramInO
   fill_hole program in
     exact HasProgramInO.of_encode (g := fun x : ℕ × ℕ => addResult (false, x.1.bits, x.2.bits, []))
       (by rintro ⟨m, n⟩; simp [addResult, BitList.addCarry_bits, encode_nat_tree])
-      (by source_fun_prop)
+      (by source_fun_prop [hasProgramIn_addResult])
 
 /-- Whether one of the compared bit strings still has a bit. -/
 def leContinues (x : Bool × List Bool × List Bool) :=
@@ -269,7 +267,7 @@ theorem hasProgramIn_leContinues :
   have hb (f : Bool × List Bool × List Bool → Bool) :
       Dominated (fun x => ⌜f x⌝ₜ.size) (fun x => ⌜x⌝ₜ.size) :=
     (Dominated.const_of_pos 3 fun _ => Tree.size_pos _).mono_left fun x => size_encode_bool_le _
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [leContinues]
 
 
 attribute [local program] hasProgramIn_leContinues
@@ -278,7 +276,7 @@ attribute [local program] hasProgramIn_leContinues
 theorem hasProgramIn_leStep :
     HasProgramIn leStep hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programLeStep
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [leStep]
 
 
 attribute [local program] hasProgramIn_leStep
@@ -325,10 +323,9 @@ theorem hasProgramIn_le :
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programLe
   refine HasProgramInO.toHasProgramIn ?_
-  have hle := hasProgramIn_leResult.toHasProgramInO
   fill_hole program in
     refine HasProgramInO.of_encode (g := fun x : ℕ × ℕ => leResult (true, x.1.bits, x.2.bits)) ?_
-      (by source_fun_prop)
+      (by source_fun_prop [hasProgramIn_leResult])
   rintro ⟨m, n⟩
   congr 1
   apply Bool.eq_iff_iff.mpr
@@ -339,10 +336,9 @@ theorem hasProgramIn_lt :
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programLt
   refine HasProgramInO.toHasProgramIn ?_
-  have hle := hasProgramIn_leResult.toHasProgramInO
   fill_hole program in
     refine HasProgramInO.of_encode (g := fun x : ℕ × ℕ => leResult (false, x.1.bits, x.2.bits)) ?_
-      (by source_fun_prop)
+      (by source_fun_prop [hasProgramIn_leResult])
   rintro ⟨m, n⟩
   congr 1
   apply Bool.eq_iff_iff.mpr
@@ -367,12 +363,11 @@ theorem hasProgramIn_beq :
     HasProgramIn (fun x : ℕ × ℕ => x.1 == x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programBeq
-  fill_hole program in
-    source_fun_prop via (fun x : ℕ × ℕ => decide (x.1 ≤ x.2) && decide (x.2 ≤ x.1))
-  case source_eq =>
-    funext ⟨m, n⟩
+  have h : ∀ x : ℕ × ℕ, (x.1 == x.2) = (decide (x.1 ≤ x.2) && decide (x.2 ≤ x.1)) := by
+    rintro ⟨m, n⟩
     apply Bool.eq_iff_iff.mpr
     simp [Nat.le_antisymm_iff]
+  fill_hole program in source_fun_prop [h]
 
 /-- Equality of natural numbers is decided by the program of `==`. -/
 theorem hasProgramIn_eq :
@@ -386,15 +381,13 @@ theorem hasProgramIn_max :
     HasProgramIn (fun x : ℕ × ℕ => max x.1 x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programMax
-  fill_hole program in source_fun_prop via (fun x : ℕ × ℕ => if x.1 ≤ x.2 then x.2 else x.1)
-  case source_eq => exact funext fun _ => Nat.max_def
+  fill_hole program in source_fun_prop [Nat.max_def]
 
 theorem hasProgramIn_min :
     HasProgramIn (fun x : ℕ × ℕ => min x.1 x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programMin
-  fill_hole program in source_fun_prop via (fun x : ℕ × ℕ => if x.1 ≤ x.2 then x.1 else x.2)
-  case source_eq => exact funext fun _ => Nat.min_def
+  fill_hole program in source_fun_prop [Nat.min_def]
 
 attribute [program] hasProgramIn_max hasProgramIn_min
 

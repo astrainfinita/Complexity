@@ -77,6 +77,7 @@ theorem hasProgramIn_unrollInitial : HasProgramIn unrollInitial hole(⊢ program
   abstract_hole program using programUnrollInitial
   fill_hole program in
     source_fun_prop (disch := dominated [unrollScale, Circuit.size_outputs, Nat.add_one_mul])
+      [unrollInitial]
 
 /-- The result projection is selected independently of its eventual budget. -/
 theorem hasProgramIn_unrollResult : HasProgramIn (fun x : UnrollState => x.2.2.2) hole(⊢ program)

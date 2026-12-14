@@ -48,7 +48,7 @@ theorem hasProgramIn_square : HasProgramIn square hole(⊢ program)
     have h2 := z.2.length_le
     simp only [size_encode_list_unit, h1, Nat.one_mul]
     nlinarith
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [square]
 
 theorem iterate_square_mem_fp (k : ℕ) : square^[k] ∈ FP .sizeCostTree := by
   induction k with

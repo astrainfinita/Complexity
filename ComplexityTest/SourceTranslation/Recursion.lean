@@ -39,7 +39,7 @@ open TreeProgram.Source.Internal (HasProgramInO)
 
 -- The measured entry exposes source equations, without a guessed exact allowance.
 def hasProgramInO_invert := (by
-  source_fun_prop using recursion
+  source_fun_prop [invertResume] using recursion
     (test := fun xs : List Bool => !xs.isEmpty) (next := List.tail)
     (finish := fun _ => []) (resume := invertResume)
     (measure := List.length)
@@ -65,7 +65,7 @@ def positionResume : (x : {xs : List Bool // (!xs.isEmpty) = true}) →
 
 -- A dependent result is implemented at its own type; callbacks return ordinary Fin values.
 def hasProgramInO_endPosition := (by
-  source_fun_prop using recursion
+  source_fun_prop [positionResume] using recursion
     (test := fun xs : List Bool => !xs.isEmpty) (next := List.tail)
     (finish := fun _ => 0) (resume := positionResume)
     (measure := List.length)
@@ -209,7 +209,7 @@ example (bc bs : Bounds (List Bool))
 
 -- A different explicitly requested program can compute this function in constant time.
 example : drain ∈ FDTISP .tree (fun n => n ^ 0) (fun n => n ^ 1) := by
-  model_fun_prop via (fun _ : List Bool => ())
-  case source_eq => funext xs; exact Subsingleton.elim _ _
+  have h (xs : List Bool) : drain xs = () := Subsingleton.elim _ _
+  model_fun_prop [h]
 
 end ComplexityTest.SourceTranslation.Recursion

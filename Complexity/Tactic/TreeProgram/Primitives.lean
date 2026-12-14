@@ -89,7 +89,7 @@ theorem _root_.List.hasProgramIn_isEmpty {α : Type*} [UniqueEncoding Tree α] :
     HasProgramIn (List.isEmpty : List α → Bool) hole(⊢ program) IsO(fun _ => 1)
       IsO(fun xs => ⌜xs⌝ₜ.size) := by
   abstract_hole program using programIsEmpty
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [List.isEmpty]
 
 attribute [program] Bool.hasProgramIn_not hasProgramIn_boolAnd hasProgramIn_boolOr
   hasProgramIn_boolXor hasProgramIn_boolBeq List.hasProgramIn_isEmpty

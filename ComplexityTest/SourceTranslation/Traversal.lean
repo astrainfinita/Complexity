@@ -41,7 +41,8 @@ example : HasProgramInO
 private def reverseCaptured (input : Bool × List (List Unit)) : List Unit :=
   input.2.foldl (fun _ ys => if input.1 then ys.reverse else ys) []
 
-example := (by source_fun_prop : HasProgramInO reverseCaptured _ (fun x => ⌜x⌝ₜ.size) _)
+example := (by source_fun_prop [reverseCaptured] :
+  HasProgramInO reverseCaptured _ (fun x => ⌜x⌝ₜ.size) _)
 
 section FoldGrowth
 
@@ -194,10 +195,10 @@ end MapGrowth
 section AllAnyGrowth
 
 -- A check of every element, or of some element, with a predicate capturing a value is translated
--- without a `via`: it is computed as the conjunction or disjunction of the mapped list, by the
--- view equations `encode_list_all` and `encode_list_any`, so its growth is that of a map and is
--- settled by the same rules: a time polynomial and a peak linear in the code. If these need a
--- `via` or a `dominated` line again, the views are no longer applied.
+-- without a listed equation: it is computed as the conjunction or disjunction of the mapped list,
+-- by the view equations `encode_list_all` and `encode_list_any`, so its growth is that of a map and
+-- is settled by the same rules: a time polynomial and a peak linear in the code. If these need a
+-- listed equation or a `dominated` line again, the views are no longer applied.
 example : HasProgramIn (fun x : ℕ × List ℕ => x.2.all (fun u => u == x.1)) hole(⊢ program)
     (IsPoly fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   fill_hole program in source_fun_prop
@@ -230,8 +231,8 @@ example : HasProgramIn
 
 private def allOf (p : ℕ → Bool) (xs : List ℕ) : Bool := xs.all p
 
--- Records a limit: a definition taking a predicate is unfolded only as the source function itself;
--- elsewhere it needs a selected implementation, which a `[program]` statement cannot give, since
+-- Records a limit: a definition taking a predicate needs a selected implementation unless it is
+-- listed (`source_fun_prop [allOf]` unfolds it), and a `[program]` statement cannot give one, since
 -- the predicate has no code.
 example : True := by
   fail_if_success

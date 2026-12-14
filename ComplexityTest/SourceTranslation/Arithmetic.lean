@@ -13,23 +13,23 @@ namespace ComplexityTest.SourceTranslation.Arithmetic
 def add (x : ℕ × ℕ) := x.1 + x.2
 
 example : add ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
-  model_fun_prop
+  model_fun_prop [add]
 
 def less (x : ℕ × ℕ) := decide (x.1 < x.2)
 
 example : less ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
-  model_fun_prop
+  model_fun_prop [less]
 
 def between (x : ℕ × ℕ × ℕ) := decide (x.2.1 ≤ x.1) && decide (x.1 < x.2.2)
 
-example := (by source_fun_prop : HasProgramInO between _ _ _)
+example := (by source_fun_prop [between] : HasProgramInO between _ _ _)
 
 example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => decide (x.1 = x.2)) _ _ _)
 example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => x.1 == x.2) _ _ _)
 
 def addBelow (x : ℕ × ℕ) := if x.1 < x.2 then x.1 + x.2 else x.1
 
-example := (by source_fun_prop : HasProgramInO addBelow _ _ _)
+example := (by source_fun_prop [addBelow] : HasProgramInO addBelow _ _ _)
 
 -- A propositional test retains path-sensitive growth; the unused reverse is not charged.
 example : HasProgramInO (fun x : Bool × List Bool => if x.1 = true then x.2.reverse else x.2) hole(⊢ program)
@@ -125,12 +125,11 @@ instance : DecidablePred isZero := fun n => decidable_of_iff (n == 0) (by simp [
 theorem hasProgramIn_isZero : HasProgramIn (fun n : ℕ => decide (isZero n)) hole(⊢ program)
     IsO(fun n => ⌜n⌝ₜ.size) IsO(fun n => ⌜n⌝ₜ.size) := by
   abstract_hole program using programIsZero
-  fill_hole program in source_fun_prop via fun n : ℕ => n == 0
-  case source_eq =>
-    funext n
+  have h (n : ℕ) : decide (isZero n) = (n == 0) := by
     apply Bool.eq_iff_iff.mpr
     rw [decide_eq_true_iff]
     simp [isZero]
+  fill_hole program in source_fun_prop [h]
 
 section
 attribute [local program] hasProgramIn_isZero
@@ -268,6 +267,38 @@ theorem hasProgramIn_minCall :
 -- Guards the registrations `hasProgramIn_max` and `hasProgramIn_min`.
 run_elab checkCalls [(``programMaxSource, ``programMax), (``programMinCall, ``programMin)]
 
+theorem hasProgramIn_maxNested :
+    HasProgramIn (fun x : ℕ × ℕ × ℕ => max x.1 (max x.2.1 x.2.2)) hole(⊢ program)
+      (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programMaxNested
+  fill_hole program in source_fun_prop [Nat.max_def]
+
+-- Guards that a listed equation is used at every call it matches, also at the nested one and at
+-- those in its own right-hand side: each `max` is rewritten by `Nat.max_def`, so the program does
+-- not call `programMax`, the implementation selected for `max`.
+open Lean in
+run_elab do
+  let some program := ((← getEnv).find? ``programMaxNested).bind (·.value?)
+    | throwError "`programMaxNested` has no value"
+  if program.getUsedConstants.contains ``programMax then
+    throwError "`programMaxNested` calls `programMax`"
+
+namespace ListedMethod
+
+@[tree_encoding]
+structure Pt where
+  x : ℕ
+  y : ℕ
+
+instance : BEq Pt := ⟨fun p q => p.x == q.x && p.y == q.y⟩
+
+-- Guards a class method listed by its notation: `(· == ·)` unfolds `==` at every instance, on `Pt`
+-- to the field of its instance and on ℕ in that field to `decide (a = b)`, which has a selected
+-- implementation.
+example := (by source_fun_prop [(· == ·)] : HasProgramInO (fun x : Pt × Pt => x.1 == x.2) _ _ _)
+
+end ListedMethod
+
 /-! A selected implementation is found by the keys of the pattern of its source and compared with
 the request at instance transparency, as instance search finds and compares an instance: a
 definition that the request uses is not unfolded unless it is reducible or an instance, and a class
@@ -287,7 +318,7 @@ instance : DecidableRel myLeI := fun a b => by unfold myLeI; exact Nat.decLe a b
 -- Guards that the implementation of `decide (x.1 ≤ x.2)` is not used for a relation that is `≤`
 -- only behind a definition.
 /--
-error: source translation: `decide` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `decide` needs a selected implementation (register one with `[program]`, or list `decide` or an equation for it in `source_fun_prop [...]`)
 -/
 #guard_msgs in
 example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => decide (myLeI x.1 x.2)) _ _ _)
@@ -299,7 +330,7 @@ def instD : BEq ℕ := instBEqOfDecidableEq
 -- Guards that the implementation of `==` on ℕ is not used for `==` with an instance given by an
 -- ordinary definition, where it is called and as the source itself.
 /--
-error: source translation: `BEq.beq` at `BEq ℕ` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `BEq.beq` at `BEq ℕ` needs a selected implementation (register one with `[program]`, or list `BEq.beq` or an equation for it in `source_fun_prop [...]`)
 source path: fun x => x.1.1 == x.1.2 && x.2 → fun x => (x.1.1 == x.1.2, x.2) → fun x => x.1.1 == x.1.2
 -/
 #guard_msgs in
@@ -307,7 +338,7 @@ example := (by source_fun_prop :
   HasProgramInO (fun x : (ℕ × ℕ) × Bool => (@BEq.beq ℕ instD x.1.1 x.1.2) && x.2) _ _ _)
 
 /--
-error: source translation: `BEq.beq` at `BEq ℕ` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `BEq.beq` at `BEq ℕ` needs a selected implementation (register one with `[program]`, or list `BEq.beq` or an equation for it in `source_fun_prop [...]`)
 -/
 #guard_msgs in
 example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => @BEq.beq ℕ instD x.1 x.2) _ _ _)
@@ -316,7 +347,7 @@ example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => @BEq.beq �
 -- irreducible definition: local certificates are not filtered by keys, as local instances are not,
 -- but the comparison at instance transparency does not unfold `myLeI`.
 /--
-error: source translation: `decide` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `decide` needs a selected implementation (register one with `[program]`, or list `decide` or an equation for it in `source_fun_prop [...]`)
 -/
 #guard_msgs in
 example {q : Value → Code Value} {t s : ℕ × ℕ → ℕ}
@@ -340,13 +371,13 @@ instance : DecidableRel myLtD := fun a b => Nat.decLt a b
 -- both to the same Boolean computation (`Nat.beq`, `Nat.ble`). The user selects an implementation
 -- for `decide (sameN x.1 x.2)`, as below.
 /--
-error: source translation: `decide` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `decide` needs a selected implementation (register one with `[program]`, or list `decide` or an equation for it in `source_fun_prop [...]`)
 -/
 #guard_msgs in
 example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => decide (sameN x.1 x.2)) _ _ _)
 
 /--
-error: source translation: `decide` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `decide` needs a selected implementation (register one with `[program]`, or list `decide` or an equation for it in `source_fun_prop [...]`)
 -/
 #guard_msgs in
 example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => decide (myLtD x.1 x.2)) _ _ _)
@@ -354,8 +385,8 @@ example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => decide (my
 theorem hasProgramIn_sameN : HasProgramIn (fun x : ℕ × ℕ => decide (sameN x.1 x.2))
     hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programSameN
-  fill_hole program in source_fun_prop via fun x : ℕ × ℕ => decide (x.1 = x.2)
-  case source_eq => funext x; simp [sameN]
+  have h (x : ℕ × ℕ) : decide (sameN x.1 x.2) = decide (x.1 = x.2) := by simp [sameN]
+  fill_hole program in source_fun_prop [h]
 
 /-- `≤` with its decision given through the linear order of ℕ. -/
 theorem hasProgramIn_leOrder :
@@ -402,14 +433,14 @@ def appD {α : Type} : HAppend (List α) (List α) (List α) := instHAppendOfApp
 -- Guards that the program of `++` at every type is not used for `++` with an instance given by an
 -- ordinary definition where the lists' type depends on the input, as on lists of ℕ.
 /--
-error: source translation: `HAppend.hAppend` needs a selected implementation with the index in its input: the type of its argument depends on the input here, and an implementation at each fixed index does not apply (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `HAppend.hAppend` needs a selected implementation with the index in its input: the type of its argument depends on the input here, and an implementation at each fixed index does not apply (register one with `[program]`, or list `HAppend.hAppend` or an equation for it in `source_fun_prop [...]`)
 -/
 #guard_msgs in
 example := (by source_fun_prop : HasProgramInO
   (fun x : Σ n, List (Fin n) × List (Fin n) => @HAppend.hAppend _ _ _ appD x.2.1 x.2.2) _ _ _)
 
 /--
-error: source translation: `HAppend.hAppend` at `HAppend (List ℕ) (List ℕ) (List ℕ)` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `HAppend.hAppend` at `HAppend (List ℕ) (List ℕ) (List ℕ)` needs a selected implementation (register one with `[program]`, or list `HAppend.hAppend` or an equation for it in `source_fun_prop [...]`)
 -/
 #guard_msgs in
 example := (by source_fun_prop : HasProgramInO
@@ -421,7 +452,7 @@ def addSnd (p : ℕ × ℕ) (n : ℕ) : ℕ := p.1 + n
 theorem hasProgramIn_addSndSelf : HasProgramIn (fun x : ℕ × ℕ => addSnd x x.2) hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programAddSndSelf
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [addSnd]
 
 section
 attribute [local program] hasProgramIn_addSndSelf
@@ -439,7 +470,7 @@ theorem hasProgramIn_addSndNested :
 run_elab checkCalls [(``programAddSndNested, ``programAddSndSelf)]
 
 /--
-error: source translation: `addSnd` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `addSnd` needs a selected implementation (register one with `[program]`, or unfold it with `source_fun_prop [addSnd]`)
 source path: fun y => (addSnd y.1 y.2, y.2) → fun x => addSnd x.1 x.2
 -/
 #guard_msgs in
@@ -454,7 +485,7 @@ def addPair (p : ℕ × ℕ) : ℕ := p.1 + p.2
 theorem hasProgramIn_addPair : HasProgramIn (fun x : ℕ × ℕ => addPair x) hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programAddPair
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [addPair]
 
 /-- The implementation of `addPair`, stated on the pair rebuilt from its components. -/
 theorem hasProgramIn_addPairMk :
@@ -475,11 +506,11 @@ theorem hasProgramIn_addPairBuilt :
 -- has the pattern `addPair (?a, ?b)`, so it is used for a call on a pair built there, but not for
 -- `addPair` applied to a pair value, here a component of the input. Instance search behaves the
 -- same: an instance stated on `C (a, b)` is not found for `C p`. (`addPair` is called inside a pair
--- here, since a source that is `addPair` on a projection would be unfolded as a root.)
+-- here, from when a source that was `addPair` on a projection was unfolded without being listed.)
 run_elab checkCalls [(``programAddPairBuilt, ``programAddPair)]
 
 /--
-error: source translation: `addPair` needs a selected implementation (register one with `[program]`, or choose replacement source with `via`)
+error: source translation: `addPair` needs a selected implementation (register one with `[program]`, or unfold it with `source_fun_prop [addPair]`)
 source path: fun y => (addPair y.1, y.2) → fun x => addPair x.1
 -/
 #guard_msgs in
@@ -505,8 +536,8 @@ structure Foo where
 theorem hasProgramIn_fooBeq₁ : HasProgramIn (fun x : Foo × Foo => @BEq.beq Foo fooBeq₁ x.1 x.2)
     hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programFooBeq₁
-  fill_hole program in source_fun_prop via (fun x : Foo × Foo => x.1.a == x.2.a)
-  case source_eq => rfl
+  have h (x : Foo × Foo) : @BEq.beq Foo fooBeq₁ x.1 x.2 = (x.1.a == x.2.a) := rfl
+  fill_hole program in source_fun_prop [h]
 
 section
 attribute [local program] hasProgramIn_fooBeq₁

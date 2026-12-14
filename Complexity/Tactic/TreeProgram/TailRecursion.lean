@@ -286,12 +286,14 @@ syntax "loop" " (" &"test" " := " term ")" " (" &"next" " := " term ")"
   " (" &"measure" " := " term ")" " (" &"step" " := " term ")"
   " (" &"stop" " := " term ")" " (" &"space" " := " term ")" : sourceMeasuredLoop
 @[tactic_alt modelFunPropStx]
-syntax "model_fun_prop" (Lean.Parser.Tactic.discharger)? " using " sourceMeasuredLoop : tactic
+syntax (name := modelFunPropLoop) "model_fun_prop" (Lean.Parser.Tactic.discharger)?
+  (sourceEntries)? " using " sourceMeasuredLoop : tactic
 @[tactic_alt sourceFunProp]
-syntax "source_fun_prop" (Lean.Parser.Tactic.discharger)? " using " sourceMeasuredLoop : tactic
+syntax (name := sourceFunPropLoop) "source_fun_prop" (Lean.Parser.Tactic.discharger)?
+  (sourceEntries)? " using " sourceMeasuredLoop : tactic
 
 open Lean Meta Elab Tactic in
-private def proveMeasuredLoop (method : TSyntax `sourceMeasuredLoop) :
+private def proveMeasuredLoop (method : TSyntax `sourceMeasuredLoop) (session : Search.Session) :
     TacticM (List MVarId) := withComposedLocals <| withMainContext do
   let `(sourceMeasuredLoop| loop (test := $test) (next := $next) (finish := $finish)
     (invariant := $inv) (measure := $measure) (step := $step) (stop := $stop) (space := $peak)) :=
@@ -311,7 +313,6 @@ private def proveMeasuredLoop (method : TSyntax `sourceMeasuredLoop) :
   let stop ← elabSourceTerm stop budgetType
   let peak ← elabSourceTerm peak budgetType
   Term.synthesizeSyntheticMVarsNoPostponing
-  let session ← Search.Session.create
   let mut callbacks := #[]
   let mut growth := #[]
   for (name, callback) in #[(`test, test), (`next, next), (`finish, finish)] do
@@ -341,13 +342,9 @@ private def proveMeasuredLoop (method : TSyntax `sourceMeasuredLoop) :
   return obligations ++ comparisons
 
 open Lean Elab Tactic in
-elab_rules : tactic
-  | `(tactic| source_fun_prop $[$disch]? using $method:sourceMeasuredLoop) => do
-    if (← instantiateMVars (← getMainTarget)).consumeMData.isAppOf ``HasProgramIn then
-      return ← modelFunProp disch (proveMeasuredLoop method)
-    let obligations ← dischargeGrowth disch (← proveMeasuredLoop method)
-    setGoals (obligations ++ (← getGoals))
-  | `(tactic| model_fun_prop $[$disch]? using $method:sourceMeasuredLoop) =>
-    modelFunProp disch (proveMeasuredLoop method)
+/-- The tactics `source_fun_prop` and `model_fun_prop` with `using loop (…)`. -/
+@[tactic sourceFunPropLoop, tactic modelFunPropLoop]
+def evalFunPropLoop : Tactic := fun stx =>
+  evalSourceFunProp (stx.isOfKind ``modelFunPropLoop) stx (proveMeasuredLoop ⟨stx.getArg 4⟩)
 
 end Complexity.TreeProgram.Source

@@ -9,6 +9,17 @@ noncomputable section
 
 namespace ComplexityTest.SourceTranslation.Guidance
 
+theorem reverse_eq_reverse_reverse_reverse :
+    List.reverse (α := Bool) = fun xs => xs.reverse.reverse.reverse := by
+  funext xs; simp
+
+open Complexity TreeProgram in
+theorem hasProgramIn_reverseThrice : Source.HasProgramIn (List.reverse (α := Bool)) hole(⊢ program)
+    IsO(fun xs => ⌜xs⌝ₜ.size) IsO(fun xs => ⌜xs⌝ₜ.size) := by
+  abstract_hole program using programReverseThrice
+  rw [reverse_eq_reverse_reverse_reverse]
+  fill_hole program in source_fun_prop
+
 -- Records that a second program of a function the library selects one for is accepted: a
 -- registration is not checked for duplicates, which is left to review. This one is stated on
 -- `Bool`, so it is tried before the library's general one, as a more specific instance is,
@@ -19,12 +30,8 @@ namespace ComplexityTest.SourceTranslation.Guidance
 -- while translations went on using the library's program; the call here, where that namespace is
 -- not open, uses the new one. It is local, so that the rest of the file keeps the library's
 -- program.
-theorem reverse_eq_reverse_reverse_reverse :
-    List.reverse (α := Bool) = fun xs => xs.reverse.reverse.reverse := by
-  funext xs; simp
-
 section
-attribute [local program] reverse_eq_reverse_reverse_reverse
+attribute [local program] hasProgramIn_reverseThrice
 
 open Complexity TreeProgram in
 example := (by source_fun_prop : Source.Internal.HasProgramInO (List.reverse (α := Bool))
@@ -52,21 +59,25 @@ private def reverseByCases (xs : List Bool) := match xs with
   | [] => []
   | x :: xs => (x :: xs).reverse
 
-example := (by source_fun_prop : HasProgramInO reverseByCases _ _ _)
+example := (by source_fun_prop [reverseByCases] : HasProgramInO reverseByCases _ _ _)
 
--- The source equation stays an ordinary mathematical goal.
+-- Guards a replacement of the source alone, written as a rewrite of the goal before the
+-- translation: listed, the equation would also rewrite the `reverse` that `reverseByCases` calls,
+-- again and again, and the translation fails or does not end (see the records below).
 example : HasProgramInO (List.reverse (α := Bool)) hole(⊢ program) (fun xs => ⌜xs⌝ₜ.size)
     (fun xs => ⌜xs⌝ₜ.size) := by
-  fill_hole program in source_fun_prop via reverseByCases
-  case source_eq => funext xs; cases xs <;> simp [reverseByCases]
+  have h : List.reverse = reverseByCases := by funext xs; cases xs <;> simp [reverseByCases]
+  rw [h]
+  fill_hole program in source_fun_prop [reverseByCases]
 
-example : HasProgramInO (userReverse (α := Bool)) hole(⊢ program) (fun xs => ⌜xs⌝ₜ.size)
-    (fun xs => ⌜xs⌝ₜ.size) := by
-  fill_hole program in source_fun_prop via List.reverse
-  case source_eq => exact userReverse_eq
+theorem hasProgramIn_userReverse {α : Type*} [UniqueEncoding Tree α] :
+    HasProgramIn (userReverse (α := α)) hole(⊢ program) IsO(fun xs => ⌜xs⌝ₜ.size)
+      IsO(fun xs => ⌜xs⌝ₜ.size) := by
+  abstract_hole program using programUserReverse
+  fill_hole program in source_fun_prop [userReverse_eq]
 
 section
-attribute [local program] userReverse_eq
+attribute [local program] hasProgramIn_userReverse
 
 example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop : HasProgramInO
     (fun x : List α × Option (List α) =>
@@ -85,27 +96,86 @@ theorem hasProgramIn_retainSlow :
     HasProgramIn retain hole(⊢ program) IsO(fun xs => ⌜xs⌝ₜ.size + ⌜xs.reverse⌝ₜ.size)
     IsO(fun xs => max ⌜xs⌝ₜ.size ⌜xs.reverse⌝ₜ.size) := by
   abstract_hole program using programRetainSlow
-  fill_hole program in source_fun_prop via (fun xs : List Bool => xs.reverse.reverse)
-  case source_eq => funext xs; simp [retain]
+  have h (xs : List Bool) : retain xs = xs.reverse.reverse := by simp [retain]
+  fill_hole program in source_fun_prop [h]
 
 -- The source equation does not optimize away the expressly selected program.
 example : programRetainSlow = fun v => List.Code.reverse v >>= List.Code.reverse := rfl
 
 section
-@[local program] theorem retain_eq : retain = (fun xs : List Bool => xs.reverse.reverse) := by
-  funext xs; simp [retain]
+attribute [local program] hasProgramIn_retainSlow
 
 example := (by source_fun_prop : HasProgramInO retain programRetainSlow _ _)
 end
 
-example := (by source_fun_prop : HasProgramInO retain (fun v => pure v) _ _)
+example := (by source_fun_prop [retain] : HasProgramInO retain (fun v => pure v) _ _)
+
+-- Guards that an entry the translation does not use is an error.
+/-- error: source translation: `retain` is not used -/
+#guard_msgs in
+example := (by source_fun_prop [retain] : HasProgramInO (List.reverse (α := Bool)) _ _ _)
+
+-- Guards that a listed equation with a hypothesis, which the call does not determine, does not
+-- apply: here `retain` is unfolded instead, and the equation is not used.
+/-- error: source translation: `_h` is not used -/
+#guard_msgs in
+example (_h : ∀ xs : List Bool, xs ≠ [] → retain xs = xs.reverse.reverse) :=
+  (by source_fun_prop [_h, retain] : HasProgramInO retain (fun v => pure v) _ _)
+
+-- Guards that a listed equation whose instance is not found at the call does not apply, as with
+-- `simp`, instead of stopping the translation: `Bool` is not a subsingleton, so `reverse` keeps
+-- its selected implementation, and the equation is not used.
+/-- error: source translation: `_h` is not used -/
+#guard_msgs in
+example (_h : ∀ {α : Type} [Subsingleton α] (xs : List α), xs.reverse = xs) :=
+  (by source_fun_prop [_h] : HasProgramInO (List.reverse (α := Bool)) _ _ _)
+
+-- Guards that a definition listed twice is an error. (The entry reported is the later one; the
+-- message does not show which.)
+/-- error: source translation: `retain` is not used -/
+#guard_msgs in
+example := (by source_fun_prop [retain, retain] : HasProgramInO retain (fun v => pure v) _ _)
+
+def andFirst (a b : Bool) : Bool := a && b
+
+def andSwapped (a b : Bool) : Bool := b && a
+
+theorem andFirst_eq_andSwapped : andFirst = andSwapped := by
+  funext a b
+  exact Bool.and_comm a b
+
+-- Guards that a listed equation of functions is used at all their arguments: this one rewrites the
+-- call `andFirst x.1 x.2` of two arguments. Used at one argument only, it would match no call, and
+-- `andFirst` would be reported as lacking an implementation.
+example := (by source_fun_prop [andFirst_eq_andSwapped, andSwapped] :
+  HasProgramInO (fun x : Bool × Bool => andFirst x.1 x.2) _ _ _)
+
+-- Records what an equation that leads back to its own left side gives, since it is applied at
+-- every call it matches, those of its right side included. Where the search returns to a source
+-- under way, the failure names the right side that returned there and shows the path.
+/--
+error: source translation: no implementation for the right side of a listed equation, `fun x => x.1 && x.2`
+source path: fun x => x.1 && x.2 → fun x => x.2 && x.1
+-/
+#guard_msgs in
+example := (by source_fun_prop [Bool.and_comm] :
+  HasProgramInO (fun x : Bool × Bool => x.1 && x.2) _ _ _)
+
+-- Where each rewriting gives a larger source directly, the recursion depth ends it, as it ends
+-- `simp` with such an equation. Before this bound the translation went on until the heartbeat
+-- limit, with gigabytes of memory in use by then. An equation that returns to its left side
+-- through a listed definition with a `match` is not covered: each round nests one more `match`,
+-- and deeply nested matches are slow on their own (plan W121).
+/-- error: maximum recursion depth has been reached -/
+#guard_msgs (substring := true) in
+example (h : ∀ xs : List Bool, xs.reverse = xs.reverse.reverse.reverse) :=
+  (by source_fun_prop [h] : HasProgramInO (List.reverse (α := Bool)) _ _ _)
 
 -- Source automation leaves unrelated proof goals alone.
 example : HasProgramInO (userReverse (α := Bool)) hole(⊢ program) (fun xs => ⌜xs⌝ₜ.size)
     (fun xs => ⌜xs⌝ₜ.size) ∧ True := by
   constructor
-  · fill_hole program in source_fun_prop via List.reverse
-    case source_eq => exact userReverse_eq
+  · fill_hole program in source_fun_prop [userReverse_eq]
   · trivial
 
 namespace ReverseByCases
@@ -118,34 +188,40 @@ theorem reverse_eq {α : Type*} : List.reverse (α := α) = userReverse := by
   funext xs
   cases xs <;> simp [userReverse]
 
--- Records that a function the library selects a program for gets a second one in a scope of its
--- own: a registration is not checked for duplicates, which is left to review. Where the scope is
--- open, a call uses the later registration, this one (checked below with `programCustomReverse`).
-attribute [scoped program] reverse_eq
-
 end ReverseByCases
 
--- The chosen interpretation states its own growth.
+-- The chosen interpretation states its own growth. A replacement of the source alone is a rewrite
+-- of the goal: listed, `ReverseByCases.reverse_eq` would also rewrite the `reverse` that
+-- `ReverseByCases.userReverse` calls, again and again.
 theorem hasProgramIn_customReverse {α : Type*} [UniqueEncoding Tree α] :
     HasProgramIn (List.reverse (α := α)) hole(⊢ program)
       IsO(fun xs => ⌜xs⌝ₜ.size) IsO(fun xs => ⌜xs⌝ₜ.size) := by
   abstract_hole program using programCustomReverse
-  fill_hole program in source_fun_prop via ReverseByCases.userReverse
-  case source_eq => exact ReverseByCases.reverse_eq
+  rw [ReverseByCases.reverse_eq]
+  fill_hole program in source_fun_prop [ReverseByCases.userReverse]
 
--- With the scoped registration of `ReverseByCases.reverse_eq` open, a call of `List.reverse` uses
+namespace ReverseByCases
+
+-- Records that a function the library selects a program for gets a second one in a scope of its
+-- own: a registration is not checked for duplicates, which is left to review. Where the scope is
+-- open, a call uses the later registration, this one (checked below with `programCustomReverse`).
+attribute [scoped program] hasProgramIn_customReverse
+
+end ReverseByCases
+
+-- With the scoped registration of `hasProgramIn_customReverse` open, a call of `List.reverse` uses
 -- its program, not the library's.
 open scoped ReverseByCases in
 example := (by source_fun_prop : HasProgramInO (List.reverse (α := Bool)) programCustomReverse _ _)
 
 -- Records that of two registrations matching a call, the more specific one, reached through the
 -- key `Bool` rather than a variable, is tried first whichever is registered later, as instance
--- search tries a more specific instance first: `reverse_eq_reverse_reverse_reverse`, stated on
--- `Bool` and registered first, is used rather than the general `ReverseByCases.reverse_eq`
--- registered after it. Its program reverses three times.
+-- search tries a more specific instance first: `hasProgramIn_reverseThrice`, stated on `Bool` and
+-- registered first, is used rather than the general `hasProgramIn_customReverse` registered after
+-- it. Its program reverses three times.
 section
-attribute [local program] reverse_eq_reverse_reverse_reverse
-attribute [local program] ReverseByCases.reverse_eq
+attribute [local program] hasProgramIn_reverseThrice
+attribute [local program] hasProgramIn_customReverse
 
 example := (by source_fun_prop : HasProgramInO (List.reverse (α := Bool))
   (fun v => List.Code.reverse v >>= List.Code.reverse >>= List.Code.reverse) _ _)
@@ -216,7 +292,7 @@ def retainMixed (xs : List Bool) := xs
 theorem hasProgramIn_retainMixed : HasProgramIn retainMixed hole(⊢ program)
     IsO(fun xs => ⌜xs⌝ₜ.size) (IsPoly fun xs => ⌜xs⌝ₜ.size) := by
   abstract_hole program using programRetainMixed
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [retainMixed]
 
 -- Guards a registration with a time within `IsO` and a polynomial peak: a call uses the stated
 -- time growth.
@@ -297,72 +373,64 @@ example : HasProgramIn (List.reverse : List Bool → List Bool) hole(⊢ program
 
 def chosenReverse {α : Type*} : List α → List α := List.reverse
 
--- The program attribute saves the implementation of an equality's right-hand side for ordinary
--- nested calls.
-@[program] theorem chosenReverse_eq {α : Type*} :
-    chosenReverse (α := α) = ReverseByCases.userReverse := by
+theorem chosenReverse_eq {α : Type*} : chosenReverse (α := α) = ReverseByCases.userReverse := by
   rw [← ReverseByCases.reverse_eq]; rfl
+
+-- An implementation translated from the right-hand side of a listed equation is selected for
+-- ordinary nested calls.
+@[program] theorem hasProgramIn_chosenReverse {α : Type*} [UniqueEncoding Tree α] :
+    HasProgramIn (chosenReverse (α := α)) hole(⊢ program) IsO(fun xs => ⌜xs⌝ₜ.size)
+      IsO(fun xs => ⌜xs⌝ₜ.size) := by
+  abstract_hole program using programChosenReverse
+  fill_hole program in source_fun_prop [chosenReverse_eq, ReverseByCases.userReverse]
 
 example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop : HasProgramInO
     (fun x : List α × Option (List α) =>
       match x.2 with | none => x.1 | some xs => chosenReverse xs) _ _ _)
 
-attribute [program] userReverse_eq
+attribute [program] hasProgramIn_userReverse
 
 namespace Scoped
 
 def custom (xs : List Bool) := xs
-@[scoped program] theorem custom_eq : custom = (fun xs : List Bool => xs.reverse.reverse) := by
-  funext xs; simp [custom]
+@[scoped program] theorem hasProgramIn_custom : HasProgramIn custom hole(⊢ program)
+    IsO(fun xs => ⌜xs⌝ₜ.size) IsO(fun xs => ⌜xs⌝ₜ.size) := by
+  abstract_hole program using programCustom
+  have h (xs : List Bool) : custom xs = xs.reverse.reverse := by simp [custom]
+  fill_hole program in source_fun_prop [h]
 
 end Scoped
 
-example := (by source_fun_prop : HasProgramInO Scoped.custom (fun v => pure v) _ _)
+example := (by source_fun_prop [Scoped.custom] : HasProgramInO Scoped.custom (fun v => pure v) _ _)
 
 open scoped Scoped in
-example := (by source_fun_prop : HasProgramInO Scoped.custom programRetainSlow _ _)
+example := (by source_fun_prop : HasProgramInO Scoped.custom Scoped.programCustom _ _)
+
+theorem identity_eq : (id : List Bool → List Bool) = (fun xs => xs.reverse.reverse) := by
+  funext xs; simp
 
 section
-@[local program] theorem identity_eq :
-    (id : List Bool → List Bool) = (fun xs => xs.reverse.reverse) := by funext xs; simp
+@[local program] theorem hasProgramIn_slowIdentity : HasProgramIn (id : List Bool → List Bool)
+    hole(⊢ program) IsO(fun xs => ⌜xs⌝ₜ.size) IsO(fun xs => ⌜xs⌝ₜ.size) := by
+  abstract_hole program using programSlowIdentity
+  rw [identity_eq]
+  fill_hole program in source_fun_prop
 
-example := (by source_fun_prop : HasProgramInO (id : List Bool → List Bool) programRetainSlow _ _)
+example := (by source_fun_prop : HasProgramInO (id : List Bool → List Bool) programSlowIdentity _ _)
 end
 
 -- An unsupported replacement does not fall back to the supported original source.
-example : True := by
+example (_h : ∀ xs : List Nat, xs.reverse = xs.map Nat.factorial) : True := by
   fail_if_success
-    have := (by source_fun_prop via (fun xs : List Nat => xs.map Nat.factorial) :
+    have := (by source_fun_prop [_h] :
       HasProgramInO (List.reverse (α := Nat)) _ (fun xs => ⌜xs⌝ₜ.size) (fun xs => ⌜xs⌝ₜ.size))
   trivial
 
-theorem conditionalChoice (h : False) : (id : List Bool → List Bool) = List.reverse :=
-  False.elim h
-
-/-- error: `program` needs an unconditional function equality; use a local `via` proof for a replacement depending on a hypothesis -/
+-- Guards that a function equality is not a registration: `[program]` takes named implementations
+-- only, and an equation is listed in `source_fun_prop [...]` or proves an implementation.
+/-- error: `program` expects a named implementation -/
 #guard_msgs in
-attribute [program] conditionalChoice
-
-def unregisteredReverse : List Bool → List Bool
-  | [] => []
-  | x :: xs => unregisteredReverse xs ++ [x]
-
-theorem unsupportedChoice : (List.reverse : List Bool → List Bool) = unregisteredReverse := by
-  funext xs
-  induction xs with
-  | nil => rfl
-  | cons x xs ih => simp [unregisteredReverse, ← ih]
-
-/-- error: source translation: `ComplexityTest.SourceTranslation.Guidance.unregisteredReverse` needs a registered implementation (choose replacement source with `via`, or register a function equality with `[program]`) -/
-#guard_msgs in
-attribute [program] unsupportedChoice
-
-open Lean Elab Command in
-run_elab do
-  let env ← getEnv
-  if env.constants.fold (init := false) (fun found name _ => found ||
-      (`ComplexityTest.SourceTranslation.Guidance.unsupportedChoice.sourceProgram).isPrefixOf name) then
-    throwError "a failed source registration left a partial implementation"
+attribute [program] identity_eq
 
 -- Guards the errors for a missing implementation: a class method without a selected one, here `+`
 -- on indices, is not unfolded through its instance, also where it is the source function itself;
@@ -386,7 +454,7 @@ example {γ : Type*} [UniqueEncoding Tree γ] (b : γ) :=
 
 -- Records a limit (plan W89): `Option.elim` has no selected implementation, also when the function
 -- applied to the value has a local one, so `TreeMachine.fp_option_elim` translates a `match` given
--- with `via`. If this starts to succeed, the `via` is no longer needed.
+-- by a listed equation. If this starts to succeed, the equation is no longer needed.
 /-- error: source translation: `Option.elim` needs a selected implementation -/
 #guard_msgs (substring := true) in
 example {α : Type*} [UniqueEncoding Tree α] {f : α → Bool}
@@ -422,7 +490,7 @@ example := (by source_fun_prop : HasProgramInO (fun xs : List Bool =>
   (fun xs => ⌜xs⌝ₜ.size) (fun xs => ⌜xs⌝ₜ.size))
 
 /-! A class method is not unfolded through its instance, neither where it is called nor where it is
-the source function itself; there the user gives the source with `via`. -/
+the source function itself, unless the user lists the method or an equation for it. -/
 
 namespace MethodCall
 
@@ -457,12 +525,30 @@ instance : BEq Foo := ⟨fun x y => x.a == y.a⟩
 example := (by source_fun_prop :
   HasProgramInO (fun x : (Foo × Foo) × Bool => (x.1.1 == x.1.2) && x.2) _ _ _)
 
--- The source `==` itself is given with `via` as the field of its instance.
+-- The source `==` itself is translated as the field of its instance, given by a listed equation.
 theorem hasProgramIn_beq : HasProgramIn (fun x : Foo × Foo => x.1 == x.2) hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programBeq
-  fill_hole program in source_fun_prop via (fun x : Foo × Foo => x.1.a == x.2.a)
-  case source_eq => rfl
+  have h (x y : Foo) : (x == y) = (x.a == y.a) := rfl
+  fill_hole program in source_fun_prop [h]
+
+-- Records a limit: listing the method, `(· == ·)`, unfolds `==` at every instance, also the one on
+-- `Bool` in the field, to `decide (x.1.a = x.2.a)`, which has no selected implementation (the `==`
+-- on `Bool` has one). An equation for `==` on `Foo`, as above, unfolds that instance alone. If
+-- this starts to succeed, `decide (x.1 = x.2)` on `Bool` has an implementation.
+/-- error: source translation: `decide` needs a selected implementation -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop [(· == ·)] :
+  HasProgramInO (fun x : Foo × Foo => x.1 == x.2) _ _ _)
+
+-- Guards the hint where a listed method does not unfold, its instance being a variable: listing
+-- it is not suggested again.
+/--
+error: source translation: `BEq.beq` needs a selected implementation (register one with `[program]`, or list an equation for it in `source_fun_prop [...]`: `BEq.beq` is listed, but does not unfold here)
+-/
+#guard_msgs in
+example {α : Type} [UniqueEncoding Tree α] [BEq α] :=
+  (by source_fun_prop [(· == ·)] : HasProgramInO (fun x : α × α => x.1 == x.2) _ _ _)
 
 section
 attribute [local program] hasProgramIn_beq

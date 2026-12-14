@@ -358,7 +358,7 @@ theorem Iteration.hasProgramIn_continues {α : Type*} [UniqueEncoding Tree α] :
     HasProgramIn (Iteration.continues (α := α)) hole(⊢ program) IsO(fun _ => 1)
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programContinues
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [Iteration.continues]
 
 /-- One counter step and one callback, with the counter's binary size charged. -/
 theorem Internal.HasProgramInO.iteration_step {α : Type*} [UniqueEncoding Tree α] {f : α → α}

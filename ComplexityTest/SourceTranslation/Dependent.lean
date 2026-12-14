@@ -36,7 +36,7 @@ example : HasProgramIn (fun x : Σ n, Σ m, FinVector (Fin m) n × Fin n =>
 def shiftWire (x : ℕ × (Σ n, Fin n)) := (Fin.natAdd x.1 x.2.2).val
 
 -- Guards the view `Fin.val_natAdd`: the value of a shifted index is a sum of numbers.
-example := (by source_fun_prop : HasProgramInO shiftWire _ _ _)
+example := (by source_fun_prop [shiftWire] : HasProgramInO shiftWire _ _ _)
 
 -- A selected implementation of a definition with a `source_view` rewrite is not bypassed by
 -- `assembly?` inside a constructor (including after a `source_view` rewrite step).
@@ -84,9 +84,9 @@ def lenOf {n : ℕ} (v : List (Fin n)) : ℕ := v.length
 
 -- Guards that a called definition is not unfolded where the type of its argument depends on the
 -- input (plan W70): without a selected implementation the call is rejected, as at a fixed index,
--- and the error says that the implementation needs the index in its input. The summand `x.2`
--- matters: without it the source is `lenOf` itself up to a projection, and a translation unfolds
--- its own definition.
+-- and the error says that the implementation needs the index in its input. The summand `x.2` is
+-- kept from when a source that was `lenOf` itself up to a projection was unfolded without being
+-- listed.
 /-- `lenOf` needs a selected implementation with the index in its input -/
 #guard_msgs (substring := true) in
 example := (by source_fun_prop :
@@ -95,7 +95,7 @@ example := (by source_fun_prop :
 theorem hasProgramIn_lenOf {n : ℕ} : HasProgramIn (lenOf (n := n)) hole(⊢ program)
     (fun _ => True) (fun _ => True) := by
   abstract_hole program using programLenOf
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [lenOf]
 
 -- Records that an implementation selected at each index is not used where the index is a part of
 -- the input, its growths being stated index by index: the call is rejected with the same error.
@@ -108,7 +108,7 @@ example := (by source_fun_prop :
 theorem hasProgramIn_lenOf_snd : HasProgramIn (fun x : Σ n, List (Fin n) => lenOf x.2)
     hole(⊢ program) (fun _ => True) (fun _ => True) := by
   abstract_hole program using programLenOfSnd
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [lenOf]
 
 section
 attribute [local program] hasProgramIn_lenOf_snd

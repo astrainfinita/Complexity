@@ -35,7 +35,7 @@ open Lean Meta Mathlib.Meta.FunProp
 implementation. -/
 def recursionMessage (name : Name) : MessageData :=
   m!"source translation: `{privateToUserName name}` needs a registered implementation \
-    (choose replacement source with `via`, or register a function equality with `[program]`)"
+    (register one with `[program]`, or list an equation for it in `source_fun_prop [...]`)"
 
 /-- A rejected candidate retains its source path independently of message formatting. -/
 structure Failure where
@@ -55,18 +55,27 @@ structure Session where
   /-- Results mentioning no local or metavariables, by request. They hold in every query of the
   request, including branch callbacks. -/
   results : IO.Ref (Std.HashMap Expr Expr)
-  /-- The definitions this request translates: the source function and the callbacks of its
-  method. Any other definition needs its own selected implementation. A class method is never
-  one: where the source itself is a class method, it is reported as needing an implementation, and
-  the user gives the source with `via`. That an ordinary definition as the source is unfolded one
-  level automatically is the present state; the plan is that the user names the definitions to
-  unfold (plan W30). -/
-  roots : IO.Ref NameSet
+  /-- The definitions the user lists for this request (`source_fun_prop [f]`, `[(· == ·)]`),
+  unfolded one level where they are called, each with the position of its entry; a class method is
+  unfolded as `simp` unfolds it, to the field of the instance it is called with. Any other
+  definition is unfolded only if it is reducible; otherwise a call of it needs a listed equation or
+  implementation, or a selected implementation of its own. That some rules still unfold a
+  definition at default transparency without the list is the present state, not a decision (plan
+  W70; see `source_fun_prop`). The list holds for the whole request, including the callbacks of its
+  method. -/
+  definitions : NameMap Nat
+  /-- The equations the user lists for this request, each a proof of `∀ xs, lhs = rhs` to be used
+  from left to right, with the universe parameters it is stated in and the position of its entry,
+  indexed by the keys of `lhs`, as selected implementations are by their source patterns. -/
+  equations : DiscrTree (Expr × List Name × Nat)
+  /-- The positions of the listed entries applied so far. -/
+  used : IO.Ref (Std.HashSet Nat)
 
-/-- Start one translation request. -/
-def Session.create : MetaM Session :=
+/-- Start one translation request with what the user lists for it. -/
+def Session.create (definitions : NameMap Nat) (equations : DiscrTree (Expr × List Name × Nat)) :
+    MetaM Session :=
   return ⟨← IO.mkRef 0, ← IO.mkRef none, source.maxSteps.get (← getOptions), ← IO.mkRef {},
-    ← IO.mkRef {}⟩
+    definitions, equations, ← IO.mkRef {}⟩
 
 /-- Charge a source subgoal. This failure must not be treated as a rejected candidate. -/
 def Session.step (session : Session) : MetaM Unit := do

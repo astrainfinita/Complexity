@@ -45,13 +45,14 @@ example : HasProgramInO (fun xs => preciseIdentity (preciseIdentity xs)) hole(�
   fill_hole program in source_fun_prop
 
 -- An imported alias also retains the selected program and its zero growth.
-example := (by source_fun_prop : HasProgramInO aliasedIdentity programPreciseIdentity _ _)
+example := (by source_fun_prop [aliasedIdentity] :
+  HasProgramInO aliasedIdentity programPreciseIdentity _ _)
 
 -- A call of the alias needs the alias's own selected implementation.
 theorem hasProgramIn_aliasedIdentity :
     HasProgramIn aliasedIdentity hole(⊢ program) IsO(fun _ => 0) IsO(fun _ => 0) := by
   abstract_hole program using programAliasedIdentity
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [aliasedIdentity]
 
 attribute [local program] hasProgramIn_aliasedIdentity in
 example : HasProgramInO (fun xs => aliasedIdentity (aliasedIdentity xs)) hole(⊢ program)
@@ -66,7 +67,7 @@ def drainTwice (xs : List Bool) : List Bool := drain (drain xs)
 -- Neither model overhead nor the loop's callback construction appears in these goals.
 theorem drainTwice_fdtisp :
     drainTwice ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
-  model_fun_prop (disch := dominated [drain])
+  model_fun_prop (disch := dominated [drain]) [drainTwice]
 
 -- A composition on a finite type keeps the constant growths stated by the selected implementation.
 example : HasProgramInO (fun b => !!b) hole(⊢ program) (fun _ => 1 + 1) (fun _ => max 1 1) := by

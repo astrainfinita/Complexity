@@ -67,7 +67,7 @@ polynomial in the code of the formula and the witness, and a linear peak. -/
 @[program] theorem hasProgramIn_verify (k : ℕ) : HasProgramIn (verify k) hole(⊢ program)
     (IsPoly fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programVerify
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [KSAT.verify]
 
 /-- The verifier is polynomial-time in the size-charged tree model. -/
 theorem verify_fp (k : ℕ) : verify k ∈ FP .sizeCostTree := by

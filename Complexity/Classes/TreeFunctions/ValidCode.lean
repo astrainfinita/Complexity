@@ -77,13 +77,13 @@ theorem isNatCode_eq_true_iff {t : Tree} : t.isNatCode = true ↔ (decode ℕ t)
 theorem hasProgramIn_isBoolCode : HasProgramIn isBoolCode hole(⊢ program) IsO(fun _ => 1)
     IsO(fun t => ⌜t⌝ₜ.size) := by
   abstract_hole program using programIsBoolCode
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [isBoolCode]
 
 attribute [local program] hasProgramIn_isBoolCode in
 theorem hasProgramIn_isNatCode : HasProgramIn isNatCode hole(⊢ program) IsO(fun t => ⌜t⌝ₜ.size)
     IsO(fun t => ⌜t⌝ₜ.size) := by
   abstract_hole program using programIsNatCode
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [isNatCode]
 
 end Tree
 

@@ -21,14 +21,14 @@ def nested (xs : List Bool) := id (id xs)
 
 theorem nested_machine : TimeSpaceModel.tree.ComputableIn nested
     IsO(fun xs => ⌜xs⌝ₜ.size) IsO(fun xs => ⌜xs⌝ₜ.size) := by
-  model_fun_prop
+  model_fun_prop [nested]
 
 -- The selected linear program, not the zero-cost identity, runs inside the nested calls.
 example : True := by
   fail_if_success
     have : TimeSpaceModel.tree.ComputableIn nested
         IsO(fun _ => 1) IsO(fun xs => ⌜xs⌝ₜ.size) := by
-      model_fun_prop
+      model_fun_prop [nested]
       all_goals
         simp only [Dominated.add_iff]
         repeat' apply And.intro
