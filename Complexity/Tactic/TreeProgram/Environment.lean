@@ -88,13 +88,15 @@ partial def packValues (xs : List Lean.Expr) : MetaM Packed := do
 
 /-- Factor a function through its used product/sigma fields and their type dependencies.
 Returns `(outer, inner)` with `outer ∘ inner` definitionally equal to the original function.
-No-op decompositions are rejected; ordinary function decomposition should be tried first. -/
+No-op decompositions are rejected; ordinary function decomposition should be tried first.
+The definition at the head of the body is not unfolded: a called definition needs a selected
+implementation on the fields it is applied to. A definition under a data projection is still
+unfolded, by `normalizeProjections`. -/
 def decomposition? (fn : Lean.Expr) : MetaM (Option (Lean.Expr × Lean.Expr)) := do
   let .forallE _ inputType _ _ ← whnf (← inferType fn) | return none
   withLocalDeclD `input inputType fun input =>
     withFields inputType input fun rebuilt fields => do
-      let body ← whnf (fn.beta #[rebuilt])
-      let body ← normalizeProjections body
+      let body ← normalizeProjections (fn.beta #[rebuilt])
       let mut used := collectFVars {} body
       for (v, _) in fields.reverse do
         if used.fvarSet.contains v.fvarId! then

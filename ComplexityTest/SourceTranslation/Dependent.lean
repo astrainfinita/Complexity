@@ -79,6 +79,78 @@ example (f : ℕ → Bool → Bool) (program : ℕ → Value → Code Value) (t 
       _ (fun _ => 1) (fun _ => 1))
   trivial
 
+/-- A helper on lists whose element type has an index. -/
+def lenOf {n : ℕ} (v : List (Fin n)) : ℕ := v.length
+
+-- Guards that a called definition is not unfolded where the type of its argument depends on the
+-- input (plan W70): without a selected implementation the call is rejected, as at a fixed index,
+-- and the error says that the implementation needs the index in its input. The summand `x.2`
+-- matters: without it the source is `lenOf` itself up to a projection, and a translation unfolds
+-- its own definition.
+/-- `lenOf` needs a selected implementation with the index in its input -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : (Σ n, List (Fin n)) × ℕ => lenOf x.1.2 + x.2) _ _ _)
+
+theorem hasProgramIn_lenOf {n : ℕ} : HasProgramIn (lenOf (n := n)) hole(⊢ program)
+    (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLenOf
+  fill_hole program in source_fun_prop
+
+-- Records that an implementation selected at each index is not used where the index is a part of
+-- the input, its growths being stated index by index: the call is rejected with the same error.
+attribute [local program] hasProgramIn_lenOf in
+/-- `lenOf` needs a selected implementation with the index in its input -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : (Σ n, List (Fin n)) × ℕ => lenOf x.1.2 + x.2) _ _ _)
+
+theorem hasProgramIn_lenOf_snd : HasProgramIn (fun x : Σ n, List (Fin n) => lenOf x.2)
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLenOfSnd
+  fill_hole program in source_fun_prop
+
+section
+attribute [local program] hasProgramIn_lenOf_snd
+
+theorem hasProgramIn_indexedSum :
+    HasProgramIn (fun x : (Σ n, List (Fin n)) × ℕ => lenOf x.1.2 + x.2)
+      hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programIndexedSum
+  fill_hole program in source_fun_prop
+
+-- Guards that the call goes through the implementation selected on that input, not through the
+-- body of `lenOf`: the program of the caller mentions `programLenOfSnd`.
+open Lean in
+run_elab do
+  let some program := ((← getEnv).find? ``programIndexedSum).bind (·.value?)
+    | throwError "`programIndexedSum` has no value"
+  unless program.getUsedConstants.contains ``programLenOfSnd do
+    throwError "`programIndexedSum` does not call `programLenOfSnd`"
+
+end
+
+/-- A predicate decided by an instance, with no implementation selected for the test. -/
+def isZero (n : ℕ) : Prop := n = 0
+
+instance : DecidablePred isZero := fun n => decidable_of_iff (n == 0) (by simp [isZero])
+
+-- Guards that the error speaks of an index only where a value of an indexed type is passed: the
+-- instance of `decide` mentions the input in its type, and no index is involved here.
+/-- needs a selected implementation (register one with `[program]` -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : ℕ × Bool => decide (isZero x.1) && x.2) _ _ _)
+
+/-- A helper whose value has an index, called under a data projection below. -/
+def shiftOf {n : ℕ} (j : Fin n) : Fin (n + n) := Fin.natAdd n j
+
+-- Records a remaining path of plan W70: a called definition under a data projection is still
+-- unfolded, so this call translates without a selected implementation of `shiftOf`. Once that
+-- path is closed, this example is rejected like the one for `lenOf` above.
+example := (by source_fun_prop :
+  HasProgramInO (fun x : (Σ n, Fin n) × ℕ => (shiftOf x.1.2).val + x.2) _ _ _)
+
 -- Pure environment extraction must not reproduce itself as a subgoal.
 open Lean in
 run_elab do

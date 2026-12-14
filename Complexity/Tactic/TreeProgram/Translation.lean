@@ -690,6 +690,28 @@ def addSourceRoot (session : Search.Session) (f : Lean.Expr) : MetaM Unit := do
     | return
   session.roots.modify (·.insert name)
 
+open Lean Meta Mathlib.Meta.FunProp in
+/-- Whether a call passes a value whose type depends on the input, as the list in `lenOf x.2` at
+`x : Σ n, List (Fin n)`. Instances, proofs and functions do not count: the instance of
+`decide (x.1 < x.2)` and the branches of a dependent `if` mention the input in their types
+without a value of an indexed type being passed. -/
+private def passesIndexedValue (d : FunctionData) : MetaM Bool := do
+  let info ← getFunInfoNArgs d.fn d.args.size
+  (d.args.zip info.paramInfo).anyM fun (arg, param) => do
+    let type ← whnfR (← inferType arg.expr)
+    return param.isExplicit && type.containsFVar d.mainVar.fvarId! && !type.isForall &&
+      !(← isProp type)
+
+/-- The diagnostic for a definition `name` that the search meets without a selected implementation
+that applies. Where the call passes a value whose type depends on the input (`indexed`), an
+implementation selected at each fixed index does not apply, and the message says which kind is
+needed. -/
+private def selectionMessage (name : Lean.Name) (indexed : Bool) : Lean.MessageData :=
+  let kind := if indexed then " with the index in its input: the type of its argument depends \
+    on the input here, and an implementation at each fixed index does not apply" else ""
+  m!"source translation: `{.ofConstName name}` needs a selected implementation{kind} (register \
+    one with `[program]`, or choose replacement source with `via`)"
+
 open Lean Meta Elab Tactic Mathlib.Meta.FunProp in
 private partial def sourceSearch (session : Search.Session)
     (ancestors : Array Lean.Expr) (goal : Lean.Expr) : FunPropM (Option Result) := do
@@ -797,9 +819,10 @@ private partial def sourceSearch (session : Search.Session)
           register a function equality with `[program]`"
         return none
       let decomposition ← d.decomposition
+      let dependent : MetaM Bool := d.args.anyM fun arg => do
+        return (← inferType arg.expr).containsFVar d.mainVar.fvarId!
       if let .failed := decomposition then
-        if ← d.args.anyM fun arg => do
-            return (← inferType arg.expr).containsFVar d.mainVar.fvarId! then
+        if ← dependent then
           if let some r ← Search.attempt do
               let some (outer, inner) ← Environment.decomposition? (← d.toExpr) | return none
               Search.lambdaRules search decl .comp target (some (outer, inner)) then
@@ -823,9 +846,7 @@ private partial def sourceSearch (session : Search.Session)
             if (← session.roots.get).contains name then addSourceRoot session f
             return ← sourceSearch session ancestors (target.setArg decl.funArgId f)
           if (← getConstInfo name).isDefinition then
-            session.reject ancestors m!"source translation: `{.ofConstName name}` needs a \
-              selected implementation (register one with `[program]`, or choose replacement \
-              source with `via`)"
+            session.reject ancestors (selectionMessage name (← passesIndexedValue d))
             return none
       if let .comp outer inner := decomposition then
         if let some r ← Search.lambdaRules search decl .comp target
