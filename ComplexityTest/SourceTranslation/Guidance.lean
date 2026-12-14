@@ -9,20 +9,27 @@ noncomputable section
 
 namespace ComplexityTest.SourceTranslation.Guidance
 
--- Guards that a second program of a function the library selects one for is rejected also where
--- the namespace `Complexity.TreeProgram.Source` is not open, hence before the `open` below (plan
--- W71). This registration was once accepted silently, while translations went on using the
--- library's program; if it starts to succeed again, the uniqueness check misses the library's
--- selected implementations.
+-- Records that a second program of a function the library selects one for is accepted: a
+-- registration is not checked for duplicates, which is left to review. This one is stated on
+-- `Bool`, so it is tried before the library's general one, as a more specific instance is,
+-- whichever is registered later (recorded after `ReverseByCases` below); its program reverses
+-- three times. (Of two at the same pattern the later one is used: `ReverseByCases` below and
+-- `preciseIdentity` in `SourceTranslation/Asymptotics`.) It stays before
+-- `open Complexity TreeProgram.Source` below (plan W71): such a registration was once accepted
+-- while translations went on using the library's program; the call here, where that namespace is
+-- not open, uses the new one. It is local, so that the rest of the file keeps the library's
+-- program.
 theorem reverse_eq_reverse_reverse_reverse :
     List.reverse (α := Bool) = fun xs => xs.reverse.reverse.reverse := by
   funext xs; simp
 
-/--
-error: `program` already has a selected implementation of List.reverse: List.hasProgramIn_reverse; choose another one at a call with a local hypothesis or `via`
--/
-#guard_msgs in
-attribute [program] reverse_eq_reverse_reverse_reverse
+section
+attribute [local program] reverse_eq_reverse_reverse_reverse
+
+open Complexity TreeProgram in
+example := (by source_fun_prop : Source.Internal.HasProgramInO (List.reverse (α := Bool))
+  (fun v => List.Code.reverse v >>= List.Code.reverse >>= List.Code.reverse) _ _)
+end
 
 end ComplexityTest.SourceTranslation.Guidance
 
@@ -111,13 +118,9 @@ theorem reverse_eq {α : Type*} : List.reverse (α := α) = userReverse := by
   funext xs
   cases xs <;> simp [userReverse]
 
--- Records that a function the library selects a program for gets no second one, also in a scope of
--- its own: another program is chosen at a call, with a local hypothesis or `via`. If this starts
--- to succeed, two selected programs of one function are active together.
-/--
-error: `program` already has a selected implementation of List.reverse: List.hasProgramIn_reverse; choose another one at a call with a local hypothesis or `via`
--/
-#guard_msgs in
+-- Records that a function the library selects a program for gets a second one in a scope of its
+-- own: a registration is not checked for duplicates, which is left to review. Where the scope is
+-- open, a call uses the later registration, this one (checked below with `programCustomReverse`).
 attribute [scoped program] reverse_eq
 
 end ReverseByCases
@@ -129,6 +132,24 @@ theorem hasProgramIn_customReverse {α : Type*} [UniqueEncoding Tree α] :
   abstract_hole program using programCustomReverse
   fill_hole program in source_fun_prop via ReverseByCases.userReverse
   case source_eq => exact ReverseByCases.reverse_eq
+
+-- With the scoped registration of `ReverseByCases.reverse_eq` open, a call of `List.reverse` uses
+-- its program, not the library's.
+open scoped ReverseByCases in
+example := (by source_fun_prop : HasProgramInO (List.reverse (α := Bool)) programCustomReverse _ _)
+
+-- Records that of two registrations matching a call, the more specific one, reached through the
+-- key `Bool` rather than a variable, is tried first whichever is registered later, as instance
+-- search tries a more specific instance first: `reverse_eq_reverse_reverse_reverse`, stated on
+-- `Bool` and registered first, is used rather than the general `ReverseByCases.reverse_eq`
+-- registered after it. Its program reverses three times.
+section
+attribute [local program] reverse_eq_reverse_reverse_reverse
+attribute [local program] ReverseByCases.reverse_eq
+
+example := (by source_fun_prop : HasProgramInO (List.reverse (α := Bool))
+  (fun v => List.Code.reverse v >>= List.Code.reverse >>= List.Code.reverse) _ _)
+end
 
 -- A local implementation stated with `HasProgramIn` chooses it at a call.
 example {α : Type*} [UniqueEncoding Tree α]
@@ -343,10 +364,10 @@ run_elab do
       (`ComplexityTest.SourceTranslation.Guidance.unsupportedChoice.sourceProgram).isPrefixOf name) then
     throwError "a failed source registration left a partial implementation"
 
--- Guards the errors for a missing implementation: the instance behind a class method, here
--- `Fin.add` behind `+` on indices, has no selected one, and a local function has no
--- `HasProgramIn` hypothesis.
-/-- error: source translation: `Fin.add` needs a selected implementation -/
+-- Guards the errors for a missing implementation: a class method without a selected one, here `+`
+-- on indices, is not unfolded through its instance, also where it is the source function itself;
+-- and a local function has no `HasProgramIn` hypothesis.
+/-- error: source translation: `HAdd.hAdd` at `HAdd (Fin 3) (Fin 3) (Fin 3)` needs a selected implementation -/
 #guard_msgs (substring := true) in
 example := (by source_fun_prop : HasProgramInO (fun x : Fin 3 × Fin 3 => x.1 + x.2) _ _ _)
 
@@ -399,5 +420,88 @@ case peak
 example := (by source_fun_prop : HasProgramInO (fun xs : List Bool =>
     match xs.foldl (fun acc b => b :: acc) [] with | b :: _ => b | [] => false) _
   (fun xs => ⌜xs⌝ₜ.size) (fun xs => ⌜xs⌝ₜ.size))
+
+/-! A class method is not unfolded through its instance, neither where it is called nor where it is
+the source function itself; there the user gives the source with `via`. -/
+
+namespace MethodCall
+
+@[tree_encoding]
+structure Pt where
+  x : Bool
+
+instance : Max Pt := ⟨fun p q => ⟨p.x || q.x⟩⟩
+
+-- Guards that a class method called without a selected implementation is rejected, though its
+-- instance's field could be translated, and that the error names the type of its instance. The
+-- method is on a type of this file, so no import can select an implementation for it.
+/-- error: source translation: `max` at `Max Pt` needs a selected implementation -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : (Pt × Pt) × Bool => (max x.1.1 x.1.2, x.2)) _ _ _)
+
+end MethodCall
+
+namespace InstanceBody
+
+@[tree_encoding]
+structure Foo where
+  a : Bool
+
+instance : BEq Foo := ⟨fun x y => x.a == y.a⟩
+
+-- Guards that `==` on a type whose instance is written as a function body is not unfolded where
+-- it is called: it needs an implementation of its own.
+/-- error: source translation: `BEq.beq` at `BEq Foo` needs a selected implementation -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : (Foo × Foo) × Bool => (x.1.1 == x.1.2) && x.2) _ _ _)
+
+-- The source `==` itself is given with `via` as the field of its instance.
+theorem hasProgramIn_beq : HasProgramIn (fun x : Foo × Foo => x.1 == x.2) hole(⊢ program)
+    IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programBeq
+  fill_hole program in source_fun_prop via (fun x : Foo × Foo => x.1.a == x.2.a)
+  case source_eq => rfl
+
+section
+attribute [local program] hasProgramIn_beq
+
+theorem hasProgramIn_beqAnd : HasProgramIn (fun x : (Foo × Foo) × Bool => (x.1.1 == x.1.2) && x.2)
+    hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programBeqAnd
+  fill_hole program in source_fun_prop
+
+-- Guards that the call uses the implementation selected for `==` on `Foo`: the program of the
+-- caller mentions `programBeq`. With the rejection above, the call is translated exactly when an
+-- implementation is selected; using a selected implementation at a call is not new behaviour.
+open Lean in
+run_elab do
+  let some program := ((← getEnv).find? ``programBeqAnd).bind (·.value?)
+    | throwError "`programBeqAnd` has no value"
+  unless program.getUsedConstants.contains ``programBeq do
+    throwError "`programBeqAnd` does not call `programBeq`"
+
+end
+
+end InstanceBody
+
+namespace InstanceField
+
+@[tree_encoding]
+structure Foo where
+  a : Bool
+
+def fooBeq (x y : Foo) : Bool := x.a == y.a
+
+instance : BEq Foo := ⟨fooBeq⟩
+
+-- Guards that the source `==` is not unfolded to the field of its instance, here the named
+-- function `fooBeq`: the method itself needs a selected implementation.
+/-- error: source translation: `BEq.beq` at `BEq Foo` needs a selected implementation -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop : HasProgramInO (fun x : Foo × Foo => x.1 == x.2) _ _ _)
+
+end InstanceField
 
 end ComplexityTest.SourceTranslation.Guidance

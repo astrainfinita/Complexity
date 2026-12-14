@@ -26,7 +26,11 @@ open Internal (HasProgramInO)
   /-- Largest intermediate tree of an evaluation. -/
   peak : ℕ
 
-/-- A source recursion equation, including the work performed after the recursive return. -/
+/-- A source recursion equation, including the work performed after the recursive return. A named
+recursion whose result type depends on the input, and its step function, are marked
+`@[implicit_reducible]`: the callbacks receive results typed through `next`, and the rules that
+translate them compare these types at implicit transparency; otherwise their translation reports a
+missing implementation. -/
 structure Recursion {α : Type*} {β : α → Type*} (f : (x : α) → β x) where
   /-- Whether the input makes the recursive call. -/
   test : α → Bool

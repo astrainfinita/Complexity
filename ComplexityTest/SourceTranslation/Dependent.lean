@@ -151,6 +151,37 @@ def shiftOf {n : ℕ} (j : Fin n) : Fin (n + n) := Fin.natAdd n j
 example := (by source_fun_prop :
   HasProgramInO (fun x : (Σ n, Fin n) × ℕ => (shiftOf x.1.2).val + x.2) _ _ _)
 
+/-- A point, whose `+` has no selected implementation. -/
+@[tree_encoding]
+structure Pt where
+  x : ℕ
+  y : ℕ
+
+instance : Add Pt := ⟨fun p q => ⟨p.x + q.x, p.y + q.y⟩⟩
+
+-- Records the same remaining path of plan W70 for a class method: `getFunctionData?` and
+-- `normalizeProjections` read a data projection at default transparency, so under `.x` the `+` of
+-- `Pt` is unfolded through its instance and this source translates by the program of `+` on ℕ.
+-- Called without a projection, the same `+` is rejected (below). Once that path is closed, the
+-- first example is rejected like the second.
+theorem hasProgramIn_addPtX : HasProgramIn (fun x : Pt × Pt => (x.1 + x.2).x) hole(⊢ program)
+    IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programAddPtX
+  fill_hole program in source_fun_prop
+
+-- The program is that of `+` on ℕ.
+open Lean in
+run_elab do
+  let some program := ((← getEnv).find? ``programAddPtX).bind (·.value?)
+    | throwError "`programAddPtX` has no value"
+  unless program.getUsedConstants.contains ``programAdd do
+    throwError "`programAddPtX` does not call `programAdd`"
+
+/-- error: source translation: `HAdd.hAdd` at `HAdd Pt Pt Pt` needs a selected implementation -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : (Pt × Pt) × Bool => (x.1.1 + x.1.2, x.2)) _ _ _)
+
 -- Pure environment extraction must not reproduce itself as a subgoal.
 open Lean in
 run_elab do

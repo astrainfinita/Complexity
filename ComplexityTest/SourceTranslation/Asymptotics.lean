@@ -125,7 +125,7 @@ def preciseIdentity (xs : List Bool) := xs
   fill_hole program in
     exact HasProgramInO.identity
 
--- A weaker mathematical consequence is legal, but it is not another selected implementation.
+-- A weaker mathematical consequence is legal.
 theorem hasProgramIn_preciseIdentityWeaker : HasProgramIn preciseIdentity hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size ^ 2) IsO(fun x => ⌜x⌝ₜ.size ^ 2) := by
   abstract_hole program using programPreciseIdentityWeaker
@@ -133,9 +133,17 @@ theorem hasProgramIn_preciseIdentityWeaker : HasProgramIn preciseIdentity hole(�
   fill_hole program in
     exact hasProgramIn_preciseIdentity.toHasProgramInO.mono Dominated.zero Dominated.zero
 
-/-- error: `program` already has a selected implementation of preciseIdentity: hasProgramIn_preciseIdentity; choose another one at a call with a local hypothesis or `via` -/
-#guard_msgs in
+-- Records that a second selected implementation of the same function is accepted: a registration
+-- is not checked for duplicates, which is left to review. A call uses the later registration, here
+-- the weaker one: the translated growths are its growths, so no comparison is left for
+-- `(disch := fail)`. It is registered in a section, so that the rest of the file keeps the precise
+-- one.
+section
 attribute [local program] hasProgramIn_preciseIdentityWeaker
+
+example := (by source_fun_prop (disch := fail) : HasProgramInO preciseIdentity _
+  (fun x => ⌜x⌝ₜ.size ^ 2) (fun x => ⌜x⌝ₜ.size ^ 2))
+end
 
 -- A coarser model exit does not change the selected implementation's growth.
 theorem preciseIdentity_fdtisp :

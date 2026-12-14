@@ -320,10 +320,10 @@ theorem hasProgramIn_leResult :
   case stop_pos => exact fun _ => Nat.zero_lt_one
   case time => dominated [compareCount]
 
-theorem hasProgramIn_ble :
-    HasProgramIn (fun x : ℕ × ℕ => Nat.ble x.1 x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
+theorem hasProgramIn_le :
+    HasProgramIn (fun x : ℕ × ℕ => decide (x.1 ≤ x.2)) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
       IsO(fun x => ⌜x⌝ₜ.size) := by
-  abstract_hole program using programBle
+  abstract_hole program using programLe
   refine HasProgramInO.toHasProgramIn ?_
   have hle := hasProgramIn_leResult.toHasProgramInO
   fill_hole program in
@@ -348,7 +348,7 @@ theorem hasProgramIn_lt :
   apply Bool.eq_iff_iff.mpr
   simp [leResult, BitList.leAux_eq]
 
-attribute [program] hasProgramIn_add hasProgramIn_ble hasProgramIn_lt
+attribute [program] hasProgramIn_add hasProgramIn_le hasProgramIn_lt
 
 /-- Addition of one by the program of the addition; its growth is stated once here. -/
 theorem hasProgramIn_addOne :
@@ -363,16 +363,39 @@ theorem _root_.Nat.hasProgramIn_succ :
 
 attribute [program] hasProgramIn_addOne Nat.hasProgramIn_succ
 
-theorem hasProgramIn_natBeq :
-    HasProgramIn (fun x : ℕ × ℕ => Nat.beq x.1 x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
+theorem hasProgramIn_beq :
+    HasProgramIn (fun x : ℕ × ℕ => x.1 == x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
       IsO(fun x => ⌜x⌝ₜ.size) := by
-  abstract_hole program using programNatBeq
-  fill_hole program in source_fun_prop via (fun x : ℕ × ℕ => Nat.ble x.1 x.2 && Nat.ble x.2 x.1)
+  abstract_hole program using programBeq
+  fill_hole program in
+    source_fun_prop via (fun x : ℕ × ℕ => decide (x.1 ≤ x.2) && decide (x.2 ≤ x.1))
   case source_eq =>
     funext ⟨m, n⟩
     apply Bool.eq_iff_iff.mpr
     simp [Nat.le_antisymm_iff]
 
-attribute [program] hasProgramIn_natBeq
+/-- Equality of natural numbers is decided by the program of `==`. -/
+theorem hasProgramIn_eq :
+    HasProgramIn (fun x : ℕ × ℕ => decide (x.1 = x.2)) programBeq IsO(fun x => ⌜x⌝ₜ.size)
+      IsO(fun x => ⌜x⌝ₜ.size) :=
+  hasProgramIn_beq
+
+attribute [program] hasProgramIn_beq hasProgramIn_eq
+
+theorem hasProgramIn_max :
+    HasProgramIn (fun x : ℕ × ℕ => max x.1 x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
+      IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programMax
+  fill_hole program in source_fun_prop via (fun x : ℕ × ℕ => if x.1 ≤ x.2 then x.2 else x.1)
+  case source_eq => exact funext fun _ => Nat.max_def
+
+theorem hasProgramIn_min :
+    HasProgramIn (fun x : ℕ × ℕ => min x.1 x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)
+      IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programMin
+  fill_hole program in source_fun_prop via (fun x : ℕ × ℕ => if x.1 ≤ x.2 then x.1 else x.2)
+  case source_eq => exact funext fun _ => Nat.min_def
+
+attribute [program] hasProgramIn_max hasProgramIn_min
 
 end Complexity.TreeProgram.Source

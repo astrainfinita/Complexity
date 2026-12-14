@@ -226,10 +226,11 @@ syntax (name := sourceFunProp) "source_fun_prop" (Lean.Parser.Tactic.discharger)
 
 open Lean Meta in
 /-- `proof` as a proof of `type`: itself when the types agree reducibly, otherwise an auxiliary
-theorem stated at `type`, which the kernel checks. -/
+theorem stated at `type`, which the kernel checks. A variable bound by `let` is replaced there by
+its value: the types may agree only through it, as a source `let f := g; f x` agrees with `g x`. -/
 def typedSourceProof (type proof : Lean.Expr) : MetaM Lean.Expr := do
   if ← withReducible (isDefEq type (← inferType proof)) then return proof
-  mkAuxTheorem type proof
+  mkAuxTheorem type proof (zetaDelta := true)
 
 open Lean Meta in
 /-- The arguments of a goal `HasProgramInO f program time peak`, with its implicit types and
@@ -241,12 +242,26 @@ def sourceGoalArgs (goal : MVarId) : MetaM (Array Lean.Expr) := do
   return target.getAppArgs
 
 open Lean Meta in
-/-- Unfold a definition being translated; any other definition only as notation (reducible
-definitions and instances), since its cost is that of its own selected implementation. -/
-private def unfoldSource? (roots : NameSet) (e : Lean.Expr) : MetaM (Option Lean.Expr) := do
-  let some name := e.getAppFn.constName? | return none
-  if roots.contains name then unfoldDefinition? e
-  else withReducibleAndInstances (unfoldDefinition? e)
+/-- The projection information of `name` if it is a class method. -/
+private def classMethodInfo? (name : Name) : MetaM (Option ProjectionFunctionInfo) :=
+  return (← getProjectionFnInfo? name).filter (·.fromClass)
+
+open Lean Meta Mathlib.Meta.FunProp in
+/-- Unfold a call `d` of `name` that the search meets: the source function replacing it, and
+whether `name` is a definition this request translates (a root). A root is unfolded to its value,
+which is recorded in turn when it is another definition up to uncurrying. A class method is never
+a root (`Search.Session.roots`): where the source itself is one, it needs a selected
+implementation, and the user gives the source with `via`. That a root, an ordinary definition, is
+unfolded one level automatically is the present state; the plan is that the user names the
+definitions to unfold (plan W30). Any other call is unfolded only as notation (reducible
+definitions), since its cost is that of its own selected implementation. -/
+private def unfoldSource? (session : Search.Session) (d : FunctionData) (name : Name) :
+    MetaM (Option (Lean.Expr × Bool)) := do
+  let e := Mor.mkAppN d.fn d.args
+  let root := (← session.roots.get).contains name
+  let some body ← (if root then unfoldDefinition? e else withReducible (unfoldDefinition? e))
+    | return none
+  return some (← mkLambdaFVars #[d.mainVar] body, root)
 
 open Lean Meta in
 /-- A program request whose program and growth are left to the selected rules. -/
@@ -525,7 +540,7 @@ private def viewRequest? (goal : Lean.Expr) :
         unless ← withReducible (isDefEq r.appArg! body) do return none
         return some (← mkExpectedTypeHint (← mkEqSymm h) (← mkEq code y))
     let form : MetaM (Option Lean.Expr) := do
-      if ← Search.isProjectionOf x body then return none
+      if Search.isProjectionOf (← getEnv) x body then return none
       rootEquation thms code true fun r h => do
         let w := r.appArg!
         unless w.isApp && w.appArg! == body do return some h
@@ -594,14 +609,15 @@ private partial def codesView (pattern e : Lean.Expr) : MetaM (Option (Lean.Expr
 
 open Lean Meta in
 /-- A registered `HasProgramInO` fact instantiated where its function applied to `argument` is
-`value`, or at `Tree` for every type parameter. -/
+`value`, compared as a selected implementation is (`Search.matchRegistered`), or at `Tree` for every
+type parameter. -/
 private def instantiateFact (fact : Name) (at? : Option (Lean.Expr × Lean.Expr)) :
     MetaM Lean.Expr := do
   let proof ← mkConstWithFreshMVarLevels fact
   let (args, binders, statement) ← forallMetaTelescopeReducing (← inferType proof)
   match at? with
   | some (argument, value) =>
-    unless ← isDefEq ((statement.getArg! 4).beta #[argument]) value do
+    unless ← Search.matchRegistered ((statement.getArg! 4).beta #[argument]) value do
       throwError "{fact} does not apply"
   | none =>
     for arg in args do
@@ -646,7 +662,7 @@ private def codesComposition (search : Lean.Expr → FunPropM (Option Result))
         let #[x] := xs | return none
         let body := body.headBeta
         -- A projection of the input is a subtree of its code, read by the structural stage.
-        if ← Search.isProjectionOf x body then return none
+        if Search.isProjectionOf (← getEnv) x body then return none
         let some name := body.getAppFn.constName? | return none
         for fact in ← getTheoremsForFunction name ``HasProgramInO do
           let some (argument, view, equation, atCodes, atType) ← codesInstance x body fact |
@@ -674,21 +690,23 @@ open Lean Meta in
 /-- Record the definition a source function is, up to eta, uncurrying and an encoder: `g`,
 `fun x => g x.1 x.2` or `fun x => ⌜g x⌝ₜ`, whose explicit arguments are the input or its
 projections. Calling `g` on anything else is a use of `g`, which needs its own selected
-implementation. -/
+implementation. A class method is not recorded: it is never a root (`Search.Session.roots`), and
+where the source is one, the user gives the source with `via`. That a recorded definition is
+unfolded automatically is the present state; the plan is that the user names the definitions to
+unfold (plan W30). -/
 def addSourceRoot (session : Search.Session) (f : Lean.Expr) : MetaM Unit := do
+  let record (name : Name) : MetaM Unit := do
+    if (← classMethodInfo? name).isNone then session.roots.modify (·.insert name)
   if let some name := f.eta.getAppFn.constName? then
-    session.roots.modify (·.insert name)
-    return
-  let some name ← lambdaTelescope f fun xs body => do
-      let body := if body.isAppOfArity ``UniqueEncoding.encode 4 then body.appArg! else body
-      let some name := body.getAppFn.constName? | return none
-      let #[x] := xs | return none
-      let info ← getFunInfoNArgs body.getAppFn body.getAppNumArgs
-      for arg in body.getAppArgs, param in info.paramInfo do
-        if param.isExplicit && !(← Search.isProjectionOf x arg) then return none
-      return some name
-    | return
-  session.roots.modify (·.insert name)
+    return ← record name
+  lambdaTelescope f fun xs body => do
+    let body := if body.isAppOfArity ``UniqueEncoding.encode 4 then body.appArg! else body
+    let some name := body.getAppFn.constName? | return
+    let #[x] := xs | return
+    let info ← getFunInfoNArgs body.getAppFn body.getAppNumArgs
+    for arg in body.getAppArgs, param in info.paramInfo do
+      if param.isExplicit && !Search.isProjectionOf (← getEnv) x arg then return
+    record name
 
 open Lean Meta Mathlib.Meta.FunProp in
 /-- Whether a call passes a value whose type depends on the input, as the list in `lenOf x.2` at
@@ -702,15 +720,24 @@ private def passesIndexedValue (d : FunctionData) : MetaM Bool := do
     return param.isExplicit && type.containsFVar d.mainVar.fvarId! && !type.isForall &&
       !(← isProp type)
 
-/-- The diagnostic for a definition `name` that the search meets without a selected implementation
-that applies. Where the call passes a value whose type depends on the input (`indexed`), an
-implementation selected at each fixed index does not apply, and the message says which kind is
+open Lean Meta Mathlib.Meta.FunProp in
+/-- The diagnostic for a call `d` of a definition `name` that the search meets without a selected
+implementation that applies. A class method is named with the type of its instance where that
+type mentions no local variable, as `` `BEq.beq` at `BEq (Fin 3)` ``; otherwise it would show the
+search's own names for the input. Where the call passes a value whose type depends on the input,
+an implementation selected at each fixed index does not apply, and the message says which kind is
 needed. -/
-private def selectionMessage (name : Lean.Name) (indexed : Bool) : Lean.MessageData :=
-  let kind := if indexed then " with the index in its input: the type of its argument depends \
-    on the input here, and an implementation at each fixed index does not apply" else ""
-  m!"source translation: `{.ofConstName name}` needs a selected implementation{kind} (register \
-    one with `[program]`, or choose replacement source with `via`)"
+private def selectionMessage (d : FunctionData) (name : Lean.Name) : MetaM Lean.MessageData := do
+  let mut atType := m!""
+  if let some info ← classMethodInfo? name then
+    if h : info.numParams < d.args.size then
+      let type ← instantiateMVars (← inferType d.args[info.numParams].expr)
+      unless type.hasFVar || type.hasMVar do atType := m!" at `{toString (← ppExpr type)}`"
+  let kind := if ← passesIndexedValue d then " with the index in its input: the type of its \
+    argument depends on the input here, and an implementation at each fixed index does not apply"
+    else ""
+  return m!"source translation: `{.ofConstName name}`{atType} needs a selected implementation\
+    {kind} (register one with `[program]`, or choose replacement source with `via`)"
 
 open Lean Meta Elab Tactic Mathlib.Meta.FunProp in
 private partial def sourceSearch (session : Search.Session)
@@ -839,14 +866,12 @@ private partial def sourceSearch (session : Search.Session)
           session.reject ancestors (Search.recursionMessage name)
           return none
         unless (← getMatcherInfo? name).isSome do
-          if let some body ← unfoldSource? (← session.roots.get)
-              (Mor.mkAppN d.fn d.args) then
-            let f ← mkLambdaFVars #[d.mainVar] body
+          if let some (f, root) ← unfoldSource? session d name then
             -- A source that is another definition up to uncurrying is translated as that one.
-            if (← session.roots.get).contains name then addSourceRoot session f
+            if root then addSourceRoot session f
             return ← sourceSearch session ancestors (target.setArg decl.funArgId f)
           if (← getConstInfo name).isDefinition then
-            session.reject ancestors (selectionMessage name (← passesIndexedValue d))
+            session.reject ancestors (← selectionMessage d name)
             return none
       if let .comp outer inner := decomposition then
         if let some r ← Search.lambdaRules search decl .comp target
@@ -1159,24 +1184,13 @@ private def withSourceEncodings (parameters : List Lean.Expr) (action : MetaM Un
     else withSourceEncodings rest action
 
 open Lean Meta Mathlib.Meta.FunProp in
-/-- One selected implementation per source function; a second one would make calls ambiguous.
-The implementations compared are those a call can meet: the selected ones that `fun_prop` indexes
-under the same function. -/
-private def checkUniqueProgram (name : Name) : MetaM Unit := do
-  let .function thm ← getTheoremFromConst name | return
-  let .decl funName := thm.funOrigin | return
-  let saved := sourceSavedImplementationExt.getState (← getEnv)
-  let function (name : Name) : MetaM Lean.Expr := do
-    let (_, _, type) ← forallMetaTelescopeReducing (← inferType (← mkConstWithFreshMVarLevels name))
-    return type.getAppArgs[4]!
-  for candidate in ← getTheoremsForFunction funName thm.funPropName do
-    let .decl other := candidate.thmOrigin | continue
-    unless saved.contains other do continue
-    if ← withNewMCtxDepth <| withReducible do isDefEq (← function name) (← function other) then
-      -- A restated certificate is named after the declaration it was registered for.
-      let shown := if other.hasMacroScopes then other.eraseMacroScopes.getPrefix else other
-      throwError "`program` already has a selected implementation of {← function name}: \
-        {.ofConstName shown}; choose another one at a call with a local hypothesis or `via`"
+/-- Select the implementation `name` for later translations, as `kind`: as a function theorem of
+`fun_prop` and by the pattern of its source. It is not checked against the implementations already
+selected; overlapping selections are left to review. -/
+private def addSelected (name : Name) (kind : AttributeKind) : MetaM Unit := do
+  sourceSavedImplementationExt.add name kind
+  addTheorem name kind
+  Search.addSourcePattern name kind
 
 /-- Select the program of a function for later translations: either a named implementation, or
 the implementation of an equality's right-hand side for its left-hand side. Local and scoped
@@ -1205,15 +1219,11 @@ initialize registerBuiltinAttribute {
           addDecl <| .thmDecl { name := certificate, type := closure.type, value := closure.value
                                 levelParams := closure.levelParams.toList }
           pure certificate
-        checkUniqueProgram certificate
-        sourceSavedImplementationExt.add certificate kind
-        addTheorem certificate kind
+        addSelected certificate kind
         return
       if ← forallTelescope info.type fun _ type =>
           return type.isAppOfArity ``HasProgramInO 8 then
-        checkUniqueProgram name
-        sourceSavedImplementationExt.add name kind
-        addTheorem name kind
+        addSelected name kind
         return
       let equality := mkConst name (info.levelParams.map mkLevelParam)
       forallTelescope info.type fun parameters type =>
@@ -1243,9 +1253,7 @@ initialize registerBuiltinAttribute {
             addDecl <| .thmDecl { name := certificate, type := closure.type, value := closure.value
                                   levelParams := closure.levelParams.toList }
             pure certificate
-          checkUniqueProgram certificate
-          sourceSavedImplementationExt.add certificate kind
-          addTheorem certificate kind
+          addSelected certificate kind
     catch ex =>
       setEnv saved
       throw ex

@@ -7,6 +7,12 @@ module
 
 public meta import Lean.Meta
 
+/-! # Source environments
+
+A source function is factored as `outer ∘ inner`, where `inner` computes the environment that
+`outer` reads: the fields of the input that the function uses (`decomposition?`).
+-/
+
 public meta section
 
 namespace Complexity.TreeProgram.Source.Environment

@@ -10,7 +10,10 @@ public import Complexity.Tactic.TreeProgram.Translation
 /-! # Implementations of basic Boolean and list tests
 
 A translation unfolds only the definitions it translates. These core operations are referenced
-by other definitions, so their implementations are selected here once.
+by other definitions, so their implementations are selected here once. The decision of a
+negation, conjunction, disjunction or equivalence is computed by the Boolean operation on the
+decisions, through the views `encode_decide_not`, `encode_decide_and`, `encode_decide_or` and
+`encode_decide_iff`.
 
 Two further facts are not selected implementations. Testing a tree's root is built from the
 emptiness test (`Tree.hasProgramIn_root`) but is not registered with `program`; this is the current
@@ -90,6 +93,26 @@ theorem _root_.List.hasProgramIn_isEmpty {α : Type*} [UniqueEncoding Tree α] :
 
 attribute [program] Bool.hasProgramIn_not hasProgramIn_boolAnd hasProgramIn_boolOr
   hasProgramIn_boolXor hasProgramIn_boolBeq List.hasProgramIn_isEmpty
+
+/-- Deciding a negation is negating the decision. -/
+@[source_view] theorem encode_decide_not (p : Prop) [Decidable p] :
+    ⌜decide ¬p⌝ₜ = ⌜!decide p⌝ₜ := by
+  rw [decide_not]
+
+/-- Deciding a conjunction is the conjunction of the decisions. -/
+@[source_view] theorem encode_decide_and (p q : Prop) [Decidable p] [Decidable q] :
+    ⌜decide (p ∧ q)⌝ₜ = ⌜decide p && decide q⌝ₜ := by
+  rw [Bool.decide_and]
+
+/-- Deciding a disjunction is the disjunction of the decisions. -/
+@[source_view] theorem encode_decide_or (p q : Prop) [Decidable p] [Decidable q] :
+    ⌜decide (p ∨ q)⌝ₜ = ⌜decide p || decide q⌝ₜ := by
+  rw [Bool.decide_or]
+
+/-- Deciding an equivalence is comparing the decisions with `==`. -/
+@[source_view] theorem encode_decide_iff (p q : Prop) [Decidable p] [Decidable q] :
+    ⌜decide (p ↔ q)⌝ₜ = ⌜decide p == decide q⌝ₜ := by
+  rw [Bool.decide_iff_dist]
 
 /-- Testing a tree's root is testing the list of its spine for emptiness. -/
 theorem _root_.Complexity.Tree.hasProgramIn_root :
