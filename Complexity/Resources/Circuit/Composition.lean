@@ -69,9 +69,13 @@ def relabelFn (x : RelabelInput) := x.circuit.relabel x.wires.get
 def relabelTest (x : RelabelInput) : Bool :=
   x.circuit.casesFinVector (fun _ _ => false) fun _ _ _ _ => true
 
+-- `relabelNextFn` and `relabelRecursion` are reducible at implicit transparency: the result passed
+-- to `relabelResumeFn` has the type written through `relabelRecursion.next`, and the rule for a
+-- gate needs its index `(relabelRecursion.next x).k` to agree with `x.k + 1`, a comparison of
+-- types that is done at implicit transparency.
 /-- Pass the first gate, extending the substitution across the wire it computes. The dimensions
 are those after a gate even on an outputs circuit, where the step is never taken. -/
-def relabelNextFn (x : RelabelInput) : RelabelInput :=
+@[implicit_reducible] def relabelNextFn (x : RelabelInput) : RelabelInput :=
   ⟨x.n + 1, x.m, x.k + 1,
     x.circuit.casesFinVector (fun v _ => .outputs (v.map Fin.castSucc).get) fun _ _ next _ => next,
     (x.wires.map Fin.castSucc).push (Fin.last x.k)⟩
@@ -90,8 +94,9 @@ def relabelResumeFn (x : {x // relabelTest x = true})
     (fun _ h => by simpa [relabelTest, Circuit.casesFinVector_of_eq_outputs _ _ h] using x.2)
     fun op v _ _ => .gate op (v.map x.1.wires.get).get result
 
+-- Reducible at implicit transparency, see `relabelNextFn`.
 /-- The structural recursion of `relabel` over the gates. -/
-def relabelRecursion : Recursion relabelFn where
+@[implicit_reducible] def relabelRecursion : Recursion relabelFn where
   test := relabelTest
   next := relabelNextFn
   finish := relabelFinishFn
@@ -195,9 +200,10 @@ def compFn (x : CompInput) := x.first.comp x.second
 def compTest (x : CompInput) : Bool :=
   x.first.casesFinVector (fun _ _ => false) fun _ _ _ _ => true
 
+-- Reducible at implicit transparency, as `relabelNextFn`.
 /-- Pass the first gate of the first circuit, keeping the second circuit. The dimensions are those
 after a gate even on an outputs circuit, where the step is never taken. -/
-def compNextFn (x : CompInput) : CompInput :=
+@[implicit_reducible] def compNextFn (x : CompInput) : CompInput :=
   ⟨x.n + 1, x.m, x.k,
     x.first.casesFinVector (fun v _ => .outputs (v.map Fin.castSucc).get) fun _ _ next _ => next,
     x.second⟩
@@ -221,8 +227,9 @@ def compResumeFn (x : {x // compTest x = true})
     (fun _ h => by simpa [compTest, Circuit.casesFinVector_of_eq_outputs _ _ h] using x.2)
     fun op v _ _ => .gate op v.get result
 
+-- Reducible at implicit transparency, as `relabelNextFn`.
 /-- The structural recursion of `comp` over the gates of the first circuit. -/
-def compRecursion : Recursion compFn where
+@[implicit_reducible] def compRecursion : Recursion compFn where
   test := compTest
   next := compNextFn
   finish := compFinishFn
@@ -344,9 +351,10 @@ def keepWiresFn (x : KeepWiresInput) := x.circuit.keepWires x.keep.get
 def keepWiresTest (x : KeepWiresInput) : Bool :=
   x.circuit.casesFinVector (fun _ _ => false) fun _ _ _ _ => true
 
+-- Reducible at implicit transparency, as `relabelNextFn`.
 /-- Pass the first gate, carrying the kept wires to the indices of its continuation. The
 dimensions are those after a gate even on an outputs circuit, where the step is never taken. -/
-def keepWiresNextFn (x : KeepWiresInput) : KeepWiresInput :=
+@[implicit_reducible] def keepWiresNextFn (x : KeepWiresInput) : KeepWiresInput :=
   ⟨x.p, x.n + 1, x.m,
     x.circuit.casesFinVector (fun v _ => .outputs (v.map Fin.castSucc).get) fun _ _ next _ => next,
     x.keep.map Fin.castSucc⟩
@@ -366,8 +374,9 @@ def keepWiresResumeFn (x : {x // keepWiresTest x = true})
     (fun _ h => by simpa [keepWiresTest, Circuit.casesFinVector_of_eq_outputs _ _ h] using x.2)
     fun op v _ _ => .gate op v.get result
 
+-- Reducible at implicit transparency, as `relabelNextFn`.
 /-- The structural recursion of `keepWires` over the gates. -/
-def keepWiresRecursion : Recursion keepWiresFn where
+@[implicit_reducible] def keepWiresRecursion : Recursion keepWiresFn where
   test := keepWiresTest
   next := keepWiresNextFn
   finish := keepWiresFinishFn
