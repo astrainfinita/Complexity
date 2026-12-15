@@ -525,21 +525,15 @@ instance : BEq Foo := ⟨fun x y => x.a == y.a⟩
 example := (by source_fun_prop :
   HasProgramInO (fun x : (Foo × Foo) × Bool => (x.1.1 == x.1.2) && x.2) _ _ _)
 
--- The source `==` itself is translated as the field of its instance, given by a listed equation.
+-- Guards a class method listed by its notation where it is the source itself, on a structure with
+-- a `Bool` field: `(· == ·)` unfolds `==` at every instance, on `Foo` to the field of its instance
+-- and on `Bool` in that field to `decide (x.1.a = x.2.a)`, which has a selected implementation
+-- (`hasProgramIn_boolEq`). An equation for `==` on `Foo` alone unfolds that one instance
+-- (`SourceTranslation/Arithmetic`, `hasProgramIn_fooBeq₁`).
 theorem hasProgramIn_beq : HasProgramIn (fun x : Foo × Foo => x.1 == x.2) hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programBeq
-  have h (x y : Foo) : (x == y) = (x.a == y.a) := rfl
-  fill_hole program in source_fun_prop [h]
-
--- Records a limit: listing the method, `(· == ·)`, unfolds `==` at every instance, also the one on
--- `Bool` in the field, to `decide (x.1.a = x.2.a)`, which has no selected implementation (the `==`
--- on `Bool` has one). An equation for `==` on `Foo`, as above, unfolds that instance alone. If
--- this starts to succeed, `decide (x.1 = x.2)` on `Bool` has an implementation.
-/-- error: source translation: `decide` needs a selected implementation -/
-#guard_msgs (substring := true) in
-example := (by source_fun_prop [(· == ·)] :
-  HasProgramInO (fun x : Foo × Foo => x.1 == x.2) _ _ _)
+  fill_hole program in source_fun_prop [(· == ·)]
 
 -- Guards the hint where a listed method does not unfold, its instance being a variable: listing
 -- it is not suggested again.

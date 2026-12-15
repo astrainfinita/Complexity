@@ -15,10 +15,9 @@ negation, conjunction, disjunction or equivalence is computed by the Boolean ope
 decisions, through the views `encode_decide_not`, `encode_decide_and`, `encode_decide_or` and
 `encode_decide_iff`.
 
-Two further facts are not selected implementations. Testing a tree's root is built from the
-emptiness test (`Tree.hasProgramIn_root`) but is not registered with `program`; this is the current
-state, not a decision. Root tests at fixed paths of the input's code select one of several programs
-(`exists_hasProgramInO_dispatch`), a rule rather than an implementation of a function.
+Testing a tree's root is built from the emptiness test (`Tree.hasProgramIn_root`). Root tests at
+fixed paths of the input's code select one of several programs (`exists_hasProgramInO_dispatch`);
+this is a rule rather than an implementation of a function, and is not registered.
 -/
 
 @[expose] public section
@@ -81,8 +80,13 @@ theorem hasProgramIn_boolBeq : HasProgramIn (fun x : Bool × Bool => x.1 == x.2)
   fill_hole program in
     exact (HasProgramInO.of_encode (by rintro ⟨a, b⟩; cases a <;> cases b <;> rfl)
       (hasProgramIn_boolXor.toHasProgramInO.comp Bool.hasProgramIn_not.toHasProgramInO)).mono
-        (Dominated.const 2)
-      ((Dominated.refl _).max_same (Dominated.refl _))
+        (.of_finite fun _ => Nat.one_pos) (.of_finite fun _ => Nat.one_pos)
+
+/-- Equality of Booleans is decided by the program of `==`. -/
+theorem hasProgramIn_boolEq :
+    HasProgramIn (fun x : Bool × Bool => decide (x.1 = x.2)) programBoolBeq
+      IsO(fun _ => 1) IsO(fun _ => 1) :=
+  hasProgramIn_boolBeq
 
 /-- Testing a list for emptiness inspects its root. -/
 theorem _root_.List.hasProgramIn_isEmpty {α : Type*} [UniqueEncoding Tree α] :
@@ -92,7 +96,7 @@ theorem _root_.List.hasProgramIn_isEmpty {α : Type*} [UniqueEncoding Tree α] :
   fill_hole program in source_fun_prop [List.isEmpty]
 
 attribute [program] Bool.hasProgramIn_not hasProgramIn_boolAnd hasProgramIn_boolOr
-  hasProgramIn_boolXor hasProgramIn_boolBeq List.hasProgramIn_isEmpty
+  hasProgramIn_boolXor hasProgramIn_boolBeq hasProgramIn_boolEq List.hasProgramIn_isEmpty
 
 /-- Deciding a negation is negating the decision. -/
 @[source_view] theorem encode_decide_not (p : Prop) [Decidable p] :
