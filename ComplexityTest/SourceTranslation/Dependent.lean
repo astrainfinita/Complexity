@@ -191,4 +191,151 @@ run_elab do
   if (← Environment.decomposition? fn).isSome then
     throwError "environment decomposition made no progress"
 
+section Let
+
+/-! A `let` is translated as the Lean compiler compiles one: a proof, a proposition or a type is
+substituted and data is computed once, also where the type of the value depends on the input or
+the body needs the value (plan W105 (4)). Where a test counts the calls of `programAdd` in a
+program, each call computes a sum anew. -/
+
+/-- The occurrences of the constant `c` in `e`. -/
+def occurrences (c : Lean.Name) : Lean.Expr → ℕ
+  | .const n _ => if n == c then 1 else 0
+  | .app f a => occurrences c f + occurrences c a
+  | .lam _ t b _ | .forallE _ t b _ => occurrences c t + occurrences c b
+  | .letE _ t v b _ => occurrences c t + occurrences c v + occurrences c b
+  | .mdata _ e | .proj _ _ e => occurrences c e
+  | _ => 0
+
+open Lean in
+/-- Fail unless the program `program` calls `callee` exactly `n` times. -/
+def expectCalls (program callee : Name) (n : ℕ) : CoreM Unit := do
+  let some value := ((← getEnv).find? program).bind (·.value?)
+    | throwError "`{program}` has no value"
+  let count := occurrences callee value
+  unless count == n do throwError "`{program}` calls `{callee}` {count} times, not {n}"
+
+-- Guards that a value whose type depends on the input is paired with the input in a `Σ` and
+-- computed once, though used twice.
+theorem hasProgramIn_letDependent : HasProgramIn (fun x : ℕ × ℕ =>
+      let i : Fin (x.1 + x.2 + 1) := Fin.last (x.1 + x.2)
+      (i, i))
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLetDependent
+  fill_hole program in source_fun_prop
+
+run_meta expectCalls ``programLetDependent ``programAdd 1
+
+-- Guards the same in a `map` callback, whose input is the element with the environment.
+theorem hasProgramIn_letDependentMap : HasProgramIn (fun xs : List ℕ =>
+      xs.map fun n => let i : Fin (n + n + 1) := Fin.last (n + n); (i.val, i.val))
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLetDependentMap
+  fill_hole program in source_fun_prop
+
+run_meta expectCalls ``programLetDependentMap ``programAdd 1
+
+-- Guards two `let`s in a row, the type of the second one using the first one: each value is
+-- computed once, one sum each.
+theorem hasProgramIn_letTwo : HasProgramIn (fun x : ℕ × ℕ =>
+      let n := x.1 + x.2
+      let i : Fin (n + n + 1) := Fin.last (n + n)
+      (i, i))
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLetTwo
+  fill_hole program in source_fun_prop
+
+run_meta expectCalls ``programLetTwo ``programAdd 2
+
+-- Records where a value that the body needs is computed. Lean states the proof below about
+-- `↑(Fin.last (x.1 + x.2))`, not about a variable `i`, so the body type-checks only with the value:
+-- the pair also carries the value's equation, and `i` reads the value as `withProgram`. The two
+-- uses of `i` alone read it; the use under the data projection `i.val` is computed again, since
+-- reading a projection at default transparency unfolds the marker (plan W105 (2b), W70). Once that
+-- path keeps the marker, the program calls `programAdd` once.
+theorem hasProgramIn_letValue : HasProgramIn (fun x : ℕ × ℕ =>
+      let i : Fin (x.1 + x.2 + 1) := Fin.last (x.1 + x.2)
+      ((⟨i.val, by omega⟩ : Fin (x.1 + x.2 + 2)), i, i))
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLetValue
+  fill_hole program in source_fun_prop
+
+run_meta expectCalls ``programLetValue ``programAdd 2
+
+-- Records the same in a `map` callback: the callback reads `i` alone from its environment and
+-- computes `i.val` again under the data projection, once per element. The program calls
+-- `programAdd` once for the value and once in the callback.
+theorem hasProgramIn_letValueMap : HasProgramIn (fun x : ℕ × ℕ =>
+      let i : Fin (x.1 + x.2 + 1) := Fin.last (x.1 + x.2)
+      (List.range x.1).map fun _ => ((⟨i.val, by omega⟩ : Fin (x.1 + x.2 + 2)), i))
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLetValueMap
+  fill_hole program in source_fun_prop
+
+run_meta expectCalls ``programLetValueMap ``programAdd 2
+
+-- Guards a `let` bound inside a callback whose body needs the value: the input of the outer
+-- function is the callback's environment with the value and its equation, and the element type
+-- depends on the input.
+theorem hasProgramIn_letValueInMap : HasProgramIn (fun x : ℕ =>
+      (FinVector.finRange x).map fun j =>
+        let k : Fin (x + 1) := j.castSucc
+        ((⟨k.val, by omega⟩ : Fin (x + 2)), k))
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLetValueInMap
+  fill_hole program in source_fun_prop
+
+-- Guards a marker that comes to the head only after the source is normalized: both values are
+-- needed by the body, and `i.val`, with `i` the marked `Fin.last n`, reduces to the marker of `n`,
+-- which is read, not computed again. Without that, the translation stops at `withProgram`.
+theorem hasProgramIn_letValueTwo : HasProgramIn (fun x : ℕ × ℕ =>
+      let n := x.1 + x.2
+      let i : Fin (n + 1) := Fin.last n
+      ((⟨i.val, by omega⟩ : Fin (x.1 + x.2 + 2)), i))
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLetValueTwo
+  fill_hole program in source_fun_prop
+
+run_meta expectCalls ``programLetValueTwo ``programAdd 1
+
+-- Guards a proof that is true only of the value: `x.1 < n + 1` does not hold for every `n`. The
+-- value is computed once; the other two calls are the sums in the body.
+theorem hasProgramIn_letValueProof : HasProgramIn (fun x : ℕ × ℕ =>
+      let n := x.1 + x.2
+      (⟨x.1, by omega⟩ : Fin (n + 1)).val + n + n)
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programLetValueProof
+  fill_hole program in source_fun_prop
+
+run_meta expectCalls ``programLetValueProof ``programAdd 3
+
+-- Guards that a proof bound by `have` is substituted, as the compiler does.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
+  have h : x.1 ≤ x.1 + x.2 := by omega
+  (⟨x.1, Nat.lt_succ_of_le h⟩ : Fin (x.1 + x.2 + 1)).val) _ _ _)
+
+-- Guards that a proposition bound by `let` is substituted.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
+  let P : Prop := x.1 ≤ x.2
+  decide P) _ _ _)
+
+/-- A sum with no selected implementation. -/
+def unselectedSum (x : ℕ × ℕ) : ℕ := x.1 + x.2
+
+-- Guards that a value written with `withProgram` by hand is computed as the expression given for
+-- it: `unselectedSum` has no implementation, and the program is that of `x.2 + x.1`.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
+  withProgram (unselectedSum x) (x.2 + x.1) (by rw [unselectedSum, Nat.add_comm])) _ _ _)
+
+-- Guards that a stated growth is compared without the marker `withProgram`: left in the peak,
+-- the marker hides the value from `dominated`, which then fails.
+example : HasProgramIn (fun x : ℕ × ℕ =>
+    let i : Fin (x.2 + 1) := Fin.last x.2
+    ((⟨i.val, by omega⟩ : Fin (x.2 + 2)), i))
+    hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programLetValueStated
+  fill_hole program in source_fun_prop
+
+end Let
+
 end ComplexityTest.SourceTranslation.Dependent

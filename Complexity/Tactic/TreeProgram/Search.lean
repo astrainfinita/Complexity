@@ -440,26 +440,88 @@ def functionRules (decl : FunPropDecl) (goal : Expr) (data : FunctionData)
     if result.isSome then return result
   return none
 
-/-- Preserve mathlib's shared-let decomposition while routing composition through one policy. -/
+/-- The name of the input pairing `x` with the variable `y` bound by a `let`. -/
+private def pairName (xName yName : Name) : Name :=
+  Name.mkSimple (xName.eraseMacroScopes.toString ++ yName.eraseMacroScopes.toString)
+
+/-- The parts of `fun x => let y : T x := v x; b x y` when the type of the value depends on the
+input: a product cannot hold the value next to the input, so they are paired in `Σ x, T x`, as
+`fun p => b p.1 p.2` after `fun x => ⟨x, v x⟩`. -/
+private def dependentLetParts (xName : Name) (xType : Expr) (yName : Name)
+    (yType yValue yBody : Expr) : MetaM (Expr × Expr) := do
+  let family := Expr.lam xName xType yType .default
+  let pairType ← mkAppM ``Sigma #[family]
+  let inner ← withLocalDeclD xName xType fun x => do
+    mkLambdaFVars #[x] (← mkAppOptM ``Sigma.mk #[xType, family, x, yValue.instantiate1 x])
+  let outer ← withLocalDeclD (pairName xName yName) pairType fun p => do
+    mkLambdaFVars #[p] (yBody.instantiate #[← mkAppM ``Sigma.snd #[p], ← mkAppM ``Sigma.fst #[p]])
+  return (outer, inner)
+
+/-- The parts of `fun x => let y : T x := v x; b x y` when the body needs the value of `y`, not only
+its type: Lean abstracts a proof under the `let` with the variable replaced by its value, so
+`let i := Fin.last x.2; ⟨i.val, by omega⟩` holds a proof of `↑(Fin.last x.2) < x.2 + 2`, which is
+not one about a variable `i`. The input of the outer function carries the value's equation, as the
+input of a branch of a `match` does (`CaseView.Branch`): it is `{p : Σ x, T x // v p.1 = p.2}`,
+built as `fun x => ⟨⟨x, v x⟩, rfl⟩`. The outer function is the body with `x` read as `p.1.1` and
+`y` as `withProgram (v p.1.1) p.1.2 p.2`, whose value is `v p.1.1`: the body type-checks as with the
+value substituted, its proofs unchanged, and the translation computes the marked value by reading
+`p.1.2`. `withProgram` is declared in a file that this one does not import. -/
+private def valueLetParts (xName : Name) (xType : Expr) (yName : Name)
+    (yType yValue yBody : Expr) : MetaM (Option (Expr × Expr)) := do
+  let marker := `Complexity.TreeProgram.Source.withProgram
+  unless (← getEnv).contains marker do return none
+  let family := Expr.lam xName xType yType .default
+  let pairType ← mkAppM ``Sigma #[family]
+  let property ← withLocalDeclD `p pairType fun p => do
+    let value := yValue.instantiate1 (← mkAppM ``Sigma.fst #[p])
+    mkLambdaFVars #[p] (← mkEq value (← mkAppM ``Sigma.snd #[p]))
+  let input ← mkAppM ``Subtype #[property]
+  let inner ← withLocalDeclD xName xType fun x => do
+    let value := yValue.instantiate1 x
+    let pair ← mkAppOptM ``Sigma.mk #[xType, family, x, value]
+    mkLambdaFVars #[x] (← mkAppOptM ``Subtype.mk #[pairType, property, pair, ← mkEqRefl value])
+  let outer ← withLocalDeclD (pairName xName yName) input fun p => do
+    let pair ← mkAppM ``Subtype.val #[p]
+    let x ← mkAppM ``Sigma.fst #[pair]
+    let y ← mkAppM marker
+      #[yValue.instantiate1 x, ← mkAppM ``Sigma.snd #[pair], ← mkAppM ``Subtype.property #[p]]
+    mkLambdaFVars #[p] (yBody.instantiate #[y, x])
+  return some (outer, inner)
+
+/-- Translate `fun x => let y : T x := v x; b x y` as the Lean compiler compiles a `let`
+(`ToLCNF.visitLet`): a proof, a proposition or a type is substituted, and data is computed once.
+An unused value is dropped and a closed one bound outside the request. Otherwise the request is
+the composition of the value, paired with the input, with the body as a function of the pair, `y` an
+ordinary variable there (`lambdaRules`): a product holds the pair, a `Σ x, T x` where the type of
+the value depends on the input (`dependentLetParts`), and a body that does not use the input takes
+the value alone. Where the body needs the value of `y`, not only its type, the pair also carries
+the value's equation (`valueLetParts`). -/
 def letRule (decl : FunPropDecl) (goal fn : Expr) : FunPropM (Option Result) := do
   let .lam xName xType (.letE yName yType yValue yBody _) xBi := fn |
     throwError "expected a source let"
   let yType := yType.consumeMData.headBeta
   let yValue := yValue.consumeMData
   let yBody := yBody.consumeMData
-  if yType.hasLooseBVar 0 then return none
-  if !yValue.hasLooseBVar 0 then
-    return ← search <| mkLet yName yType yValue <|
-      goal.setArg decl.funArgId (.lam xName xType (yBody.swapBVars 0 1) xBi)
+  let source (body : Expr) := goal.setArg decl.funArgId (.lam xName xType body xBi)
   if !yBody.hasLooseBVar 0 then
-    return ← search <| goal.setArg decl.funArgId <|
-      .lam xName xType (yBody.lowerLooseBVars 1 1) xBi
-  let (f, g) ← if yBody.hasLooseBVar 1 then do
-      let f ← mkUncurryFun 2 (.lam xName xType (.lam yName yType yBody default) xBi)
-      let g := .lam xName xType
-        (mkAppN (← mkConstWithFreshMVarLevels ``Prod.mk) #[xType, yType, .bvar 0, yValue]) default
-      pure (f, g)
-    else pure (.lam yName yType yBody default, .lam xName xType yValue default)
+    return ← search (source (yBody.lowerLooseBVars 1 1))
+  if !yValue.hasLooseBVar 0 && !yType.hasLooseBVar 0 then
+    return ← search (mkLet yName yType yValue (source (yBody.swapBVars 0 1)))
+  if ← withLocalDecl xName xBi xType fun x => do
+      let type := yType.instantiate1 x
+      isProp type <||> isTypeFormerType type then
+    return ← search (source (yBody.instantiate1 yValue))
+  let (f, g) ← if ← isTypeCorrect (.lam xName xType (.lam yName yType yBody .default) xBi) then
+      if yType.hasLooseBVar 0 then dependentLetParts xName xType yName yType yValue yBody
+      else if yBody.hasLooseBVar 1 then do
+        let f ← mkUncurryFun 2 (.lam xName xType (.lam yName yType yBody default) xBi)
+        let g := .lam xName xType
+          (mkAppN (← mkConstWithFreshMVarLevels ``Prod.mk) #[xType, yType, .bvar 0, yValue]) default
+        pure (f, g)
+      else pure (.lam yName yType yBody default, .lam xName xType yValue default)
+    else
+      let some parts ← valueLetParts xName xType yName yType yValue yBody | return none
+      pure parts
   lambdaRules search decl .comp goal (some (f, g))
 
 end Complexity.TreeProgram.Source.Search

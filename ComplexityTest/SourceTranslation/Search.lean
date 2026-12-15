@@ -146,7 +146,8 @@ private def duplicateBranch (x : Bool × Bool) :=
   match x.1 with | true => (duplicate x.2, x.1) | false => ((x.2, x.2), x.1)
 
 -- Assembled in one step, the branch takes constant time; with the selected implementation, its
--- time `t` is charged and no constant bounds it.
+-- time `t` is charged, and `dominated` does not prove it bounded by a constant, though on the
+-- finite type `Bool` it is.
 example : ∃ q u, HasProgramInO duplicateBranch q (fun _ => 1) u := by
   refine ⟨?q, ?u, ?h⟩
   case h =>

@@ -349,8 +349,10 @@ def finishProgram (goal : MVarId) (result : Lean.Expr) : MetaM (List MVarId) :=
   for i in [6, 7], tag in [`time, `peak] do
     let requested := target.getAppArgs[i]!
     -- Structural growth is shown with beta redexes and constructor projections reduced, and
-    -- without encoding a tree again.
-    let produced := (← dsimp actual.getAppArgs[i]! (← Simp.mkContext
+    -- without encoding a tree again. A value that the translation of a `let` marks by
+    -- `withProgram` is shown as itself, also in types and proofs.
+    let growth ← deltaExpand actual.getAppArgs[i]! (· == ``withProgram)
+    let produced := (← dsimp growth (← Simp.mkContext
       (config := { zeta := false, zetaDelta := false, iota := false })
       (simpTheorems := #[← ({} : SimpTheorems).addConst ``Tree.encode_self]))).1
     if let some id ← placeholder? requested then id.assign produced
@@ -756,6 +758,15 @@ private def passesIndexedValue (d : FunctionData) : MetaM Bool := do
     return param.isExplicit && type.containsFVar d.mainVar.fvarId! && !type.isForall &&
       !(← isProp type)
 
+open Lean in
+/-- For a request `HasProgramInO (fun x => withProgram (a x) (y x) (h x)) …`, the request for `y`,
+which computes the marked value, and the equations `h` (`HasProgramInO.withProgram`). -/
+private def markedRequest? (goal : Lean.Expr) : Option (Lean.Expr × Lean.Expr) := do
+  guard (goal.isAppOfArity ``HasProgramInO 8)
+  let .lam name type body bi := goal.getArg! 4 | none
+  guard (body.isAppOfArity ``withProgram 4)
+  return (goal.setArg 4 (.lam name type (body.getArg! 2) bi), .lam name type (body.getArg! 3) bi)
+
 open Lean Meta Mathlib.Meta.FunProp in
 /-- The diagnostic for a call `d` of a definition `name` that the search meets without a selected
 implementation that applies. A class method is named with the type of its instance where that
@@ -834,6 +845,12 @@ private partial def sourceSearch (session : Search.Session)
   let some (decl, f) ← getFunProp? goal | return ← finish none
   -- Certify a specified source; a speculative rule must not invent missing callbacks.
   if f.hasExprMVar then return ← finish none
+  -- A value marked by `withProgram` is computed as the expression given for it, before any rule
+  -- unfolds or normalizes the marker.
+  let computeMarked (request h : Lean.Expr) : FunPropM (Option Result) := Search.attempt do
+    let some r ← search request | return none
+    return some ⟨← mkAppM ``HasProgramInO.withProgram #[h, r.proof]⟩
+  if let some (request, h) := markedRequest? goal then return ← finish (← computeMarked request h)
   -- A field of a field of the input is a subtree of its code; a closed value is a constant.
   if goal.isAppOfArity ``HasProgramInO 8 then
     if let some r ← Search.attempt (fieldRule goal) then return ← finish (some r)
@@ -850,6 +867,8 @@ private partial def sourceSearch (session : Search.Session)
     | .letE f => Search.letRule search decl (goal.setArg decl.funArgId f) f
     | .data d => withLCtx d.lctx d.insts do
       let target := goal.setArg decl.funArgId (← d.toExpr)
+      -- The normal form may bring a marker to the head: `(Fin.last (withProgram …)).val` has one.
+      if let some (request, h) := markedRequest? target then return ← computeMarked request h
       if d.isIdentityFun then return ← Search.lambdaRules search decl .id target
       if d.isConstantFun then
         if let some r ← Search.lambdaRules search decl .const target then return some r

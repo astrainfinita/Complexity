@@ -184,6 +184,16 @@ def HasProgramIn {α : Type*} {β : α → Type*} [UniqueEncoding Tree α]
     (time peak : (α → ℕ) → Prop) : Prop :=
   ∃ b : Bounds α, Implements program f b ∧ time b.time ∧ peak b.peak
 
+/-- `x`, computed by the program of `y`: the value is `x`, and a translation computes it as `y`
+(`Internal.HasProgramInO.withProgram`). The translation of a `let` whose body needs the value
+writes the bound variable so, `y` being the variable and `x` its value; it may also be written by
+hand. Unfolded at implicit transparency, so that a term containing it type-checks as with `x`, but
+not at reducible or instance transparency, at which the translation normalizes a source and
+compares it with implementations, so that the marker stays there. Under a projection of data,
+which the translation reads at default transparency, it is unfolded and the value computed again
+(plan W105 (2b)). -/
+@[implicit_reducible] def withProgram {α : Sort*} (x y : α) (_eq : x = y) : α := x
+
 namespace Internal
 
 /-- `HasProgramIn` within `O(time)` and `O(peak)`, the form the translation composes: a `fun_prop`
@@ -230,6 +240,12 @@ theorem size_encode (hf : HasProgramInO f program t p) :
 theorem congr (hf : HasProgramInO f program t p) {g : (x : α) → β x} (h : f = g) :
     HasProgramInO g program t p :=
   h ▸ hf
+
+/-- A value marked by `withProgram` is computed by the program of the expression given for it. -/
+theorem withProgram {a y : (x : α) → β x} (h : ∀ x, a x = y x)
+    (hy : HasProgramInO y program t p) :
+    HasProgramInO (fun x => Source.withProgram (a x) (y x) (h x)) program t p :=
+  hy.congr (funext fun x => (h x).symm)
 
 /-- Retain a program when only the interpretation of its encoded result changes. -/
 theorem of_encode {g : (x : α) → γ x} (hfg : ∀ x, ⌜f x⌝ₜ = ⌜g x⌝ₜ)
