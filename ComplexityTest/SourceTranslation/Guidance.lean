@@ -3,7 +3,8 @@ Copyright (c) 2026 Yuyang Zhao. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Yuyang Zhao
 -/
-import Complexity.Tactic.TreeProgram.Primitives
+import Complexity.Tactic.TreeProgram.Fintype
+import ComplexityTest.TreeRun
 
 noncomputable section
 
@@ -583,5 +584,45 @@ instance : BEq Foo := ⟨fooBeq⟩
 example := (by source_fun_prop : HasProgramInO (fun x : Foo × Foo => x.1 == x.2) _ _ _)
 
 end InstanceField
+
+namespace FiniteFunction
+
+def nand (a b : Bool) : Bool := !(a && b)
+
+-- Guards `hasProgramIn_ofFintype` used as intended: a function on a finite type without a selected
+-- implementation gets the program of its table where the implementation is listed, and a larger
+-- source calling the function uses it. The peak is the size of the input, which the projections
+-- read; the call of `nand` adds a constant.
+theorem hasProgramIn_nandFst : HasProgramIn (fun x : Bool × Bool × List Bool => nand x.1 x.2.1)
+    hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programNandFst
+  fill_hole program in source_fun_prop [hasProgramIn_ofFintype fun x : Bool × Bool => nand x.1 x.2]
+
+-- Guards that the translation above depends on the listed implementation: without it `nand` is not
+-- translated.
+/-- error: source translation: `nand` needs a selected implementation -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : Bool × Bool × List Bool => nand x.1 x.2.1) _ _ _)
+
+-- Guards that the program of a function on a finite type can be run: compiled to a tree machine,
+-- on the code of each input it halts within 400 steps with the code of the value.
+#guard [(false, false), (false, true), (true, false), (true, true)].all fun a =>
+  let p := programOfFintype (fun x : Bool × Bool => nand x.1 x.2) .input
+  let c := ComplexityTest.TreeRun.runFrom p.compile (p.compile.init ⌜a⌝ₜ) 400
+  p.compile.halt c.1 && decide (c.2.regs 0 = ⌜nand a.1 a.2⌝ₜ)
+
+-- Guards that the table of such a program is given by data: `decide_cbv` evaluates the order in
+-- which it lists the inputs, here those of `Bool`.
+example : listByCode Bool = [false, true] := by decide_cbv
+
+-- Records a limit: `decide` does not evaluate that order, since `Finset.sort` sorts by a merge sort
+-- defined by well-founded recursion. If this starts to succeed, `decide` reduces the order of the
+-- inputs as well.
+/-- error: Tactic `decide` failed to reduce -/
+#guard_msgs (substring := true) in
+example : listByCode Bool = [false, true] := by decide
+
+end FiniteFunction
 
 end ComplexityTest.SourceTranslation.Guidance
