@@ -15,6 +15,16 @@ def add (x : ℕ × ℕ) := x.1 + x.2
 example : add ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
   model_fun_prop [add]
 
+def mul (x : ℕ × ℕ) := x.1 * x.2
+
+example : mul ∈ FDTISP .tree (fun n => n ^ 2) (fun n => n ^ 1) := by
+  model_fun_prop [mul]
+
+def sub (x : ℕ × ℕ) := x.1 - x.2
+
+example : sub ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
+  model_fun_prop [sub]
+
 def less (x : ℕ × ℕ) := decide (x.1 < x.2)
 
 example : less ∈ FDTISP .tree (fun n => n ^ 1) (fun n => n ^ 1) := by
@@ -46,6 +56,13 @@ example := (by source_fun_prop : HasProgramInO (fun n : ℕ => n + 1) programAdd
   (fun n => ⌜n⌝ₜ.size) (fun n => ⌜n⌝ₜ.size))
 example := (by source_fun_prop : HasProgramInO Nat.succ programAddOne
   (fun n => ⌜n⌝ₜ.size) (fun n => ⌜n⌝ₜ.size))
+
+-- Multiplication and subtraction by their selected implementations, with the growths stated by
+-- `hasProgramIn_mul` and `hasProgramIn_sub`.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => x.1 * x.2) programMul
+  (fun x => ⌜x⌝ₜ.size ^ 2) (fun x => ⌜x⌝ₜ.size))
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ => x.1 - x.2) programSub
+  (fun x => ⌜x⌝ₜ.size) (fun x => ⌜x⌝ₜ.size))
 
 /-! A decision of a relation is computed from the values it compares, by the implementation selected
 for the relation on the input's fields. -/
@@ -84,6 +101,23 @@ def checkCalls (pairs : List (Name × Name)) : CoreM Unit := do
 -- `decide (x.1 ≤ x.2)`: each program mentions `programLt` or `programLe`.
 run_elab checkCalls [(``programLtSwapped, ``programLt), (``programLtConst, ``programLt),
   (``programLtSucc, ``programLt), (``programIteLe, ``programLe)]
+
+-- Guards that subtraction of one is passed to the implementation selected for `x.1 - x.2`, with no
+-- rule of its own (as `Nat.pred` has): the program mentions `programSub`.
+theorem hasProgramIn_subOne : HasProgramIn (fun n : ℕ => n - 1) hole(⊢ program)
+    IsO(fun n => ⌜n⌝ₜ.size) IsO(fun n => ⌜n⌝ₜ.size) := by
+  abstract_hole program using programSubOne
+  fill_hole program in source_fun_prop
+
+run_elab checkCalls [(``programSubOne, ``programSub)]
+
+-- Multiplication and addition of index values in a callback, the form of the wire numbers
+-- `k.val * T + j.val` of a circuit simulating a machine (there the indices come from
+-- `FinVector.finRange`, whose program needs `List.range` from
+-- `Complexity.Tactic.TreeProgram.Library`, not imported here). The growth is left open: the code of
+-- the computed numbers is not known to `dominated` (plan W84).
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × List (Fin 4) =>
+  x.2.map fun j => j.val * x.1 + j.val) _ _ _)
 
 -- Guards that the values compared are the arguments as written, here computed ones: the program of
 -- `decide (x.1 ≤ x.2)` runs on `(x.1.2, x.2 + x.1.1)`, which the growth states, and `x.2 + x.1.1`

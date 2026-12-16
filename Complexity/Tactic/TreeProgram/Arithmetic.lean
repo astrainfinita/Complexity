@@ -198,7 +198,8 @@ theorem hasProgramIn_addFinish :
 attribute [local program] hasProgramIn_addFinish
 
 
-/-- The number of bits held by an addition state, which the loop does not increase. -/
+/-- The number of bits held by an addition or subtraction state, which the loops do not
+increase. -/
 def addCount (x : Bool × List Bool × List Bool × List Bool) : ℕ :=
   x.2.1.length + x.2.2.1.length + x.2.2.2.length
 
@@ -244,6 +245,109 @@ theorem hasProgramIn_add :
     exact HasProgramInO.of_encode (g := fun x : ℕ × ℕ => addResult (false, x.1.bits, x.2.bits, []))
       (by rintro ⟨m, n⟩; simp [addResult, BitList.addCarry_bits, encode_nat_tree])
       (by source_fun_prop [hasProgramIn_addResult])
+
+/-- Whether a digit remains to be subtracted, or the accumulated digits start with a high
+`false`. -/
+def subContinues (x : Bool × List Bool × List Bool × List Bool) : Bool :=
+  match x with
+  | (_, [], [], false :: _) => true
+  | (_, [], [], _) => false
+  | _ => true
+
+/-- Subtract the lowest digits and the borrow, a missing digit counting as `false`, pushing the
+difference digit onto the reversed accumulator; once both bit strings are consumed, drop the highest
+accumulated digit, which the loop does while it is `false`. -/
+def subStep (x : Bool × List Bool × List Bool × List Bool) :=
+  match x with
+  | (c, a :: xs, b :: ys, acc) => ((if a then b && c else b || c), xs, ys, xor (xor a b) c :: acc)
+  | (c, a :: xs, [], acc) => (!a && c, xs, [], xor a c :: acc)
+  | (c, [], b :: ys, acc) => (b || c, [], ys, xor b c :: acc)
+  | (c, [], [], _ :: acc) => (c, [], [], acc)
+  | _ => x
+
+/-- End the subtraction loop: nothing when the highest digit borrowed, and otherwise the
+accumulated digits. -/
+def subFinish (x : Bool × List Bool × List Bool × List Bool) :=
+  if x.1 then [] else x.2.2.2.reverse
+
+/-- The subtraction loop as a source function: `[]` when the remaining first bit string is less
+than the second plus the borrow, and otherwise the binary digits of the difference with the
+accumulated digits, the highest first, as its low digits. -/
+def subResult (x : Bool × List Bool × List Bool × List Bool) : List Bool :=
+  if BitList.toNat x.2.1 < BitList.toNat x.2.2.1 + x.1.toNat then []
+  else (x.2.2.2.foldl (fun n d => Nat.bit d n)
+    (BitList.toNat x.2.1 - BitList.toNat x.2.2.1 - x.1.toNat)).bits
+
+theorem hasProgramIn_subContinues :
+    HasProgramIn subContinues hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programSubContinues
+  fill_hole program in source_fun_prop [subContinues]
+
+theorem hasProgramIn_subStep :
+    HasProgramIn subStep hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programSubStep
+  fill_hole program in source_fun_prop [subStep]
+
+theorem hasProgramIn_subFinish :
+    HasProgramIn subFinish hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programSubFinish
+  fill_hole program in source_fun_prop [subFinish]
+
+
+attribute [local program] hasProgramIn_subContinues hasProgramIn_subStep hasProgramIn_subFinish
+
+
+theorem hasProgramIn_subResult :
+    HasProgramIn subResult hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programSubResult
+  fill_hole program in
+    source_fun_prop using loop (test := subContinues) (next := subStep) (finish := subFinish)
+      (invariant := fun x y => addCount y ≤ addCount x)
+      (measure := fun x => addCount x + x.2.1.length + x.2.2.1.length)
+      (step := fun _ => 1) (stop := fun x => ⌜x⌝ₜ.size) (space := fun x => ⌜x⌝ₜ.size)
+  case equation =>
+    rintro ⟨c, xs, ys, acc⟩
+    rcases xs with _ | ⟨a, xs⟩ <;> rcases ys with _ | ⟨b, ys⟩
+    · rcases acc with _ | ⟨_ | _, acc⟩ <;> cases c <;>
+        simp [subResult, subContinues, subStep, subFinish, Nat.bits_foldl_bit]
+    -- A round keeps whether the difference is negative, and the difference where it is not.
+    all_goals
+      simp only [subResult, subContinues, subStep, ite_true, BitList.toNat_cons, BitList.toNat_nil,
+        List.foldl_cons]
+      refine ite_congr (propext ?_) (fun _ => rfl) fun h => congrArg
+        (fun n => (List.foldl (fun n d => Nat.bit d n) n acc).bits) ?_
+      all_goals rcases c <;> (try rcases a) <;> (try rcases b) <;> simp [Nat.bit_val] at * <;> omega
+  case initial => exact fun _ => le_rfl
+  case next_state =>
+    rintro x ⟨c, xs, ys, acc⟩ hi ht
+    rcases xs with _ | ⟨a, xs⟩ <;> rcases ys with _ | ⟨b, ys⟩ <;> rcases acc with _ | ⟨d, acc⟩ <;>
+      simp_all [subContinues, subStep, addCount] <;> omega
+  case decreases =>
+    rintro x ⟨c, xs, ys, acc⟩ _ ht
+    rcases xs with _ | ⟨a, xs⟩ <;> rcases ys with _ | ⟨b, ys⟩ <;> rcases acc with _ | ⟨d, acc⟩ <;>
+      simp_all [subContinues, subStep, addCount] <;> omega
+  case input_size => exact addCount_size_growth
+  case check_peak => exact addCount_size_growth
+  case step_peak => exact addCount_size_growth
+  case stop_peak => exact addCount_size_growth
+  case stop_time => exact addCount_size_growth
+  case step_pos => exact fun _ => Nat.zero_lt_one
+  case stop_pos => exact fun _ => Tree.size_pos _
+  case time => dominated [addCount]
+
+theorem hasProgramIn_sub :
+    HasProgramIn (fun x : ℕ × ℕ => x.1 - x.2) hole(⊢ program)
+      IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programSub
+  refine HasProgramInO.toHasProgramIn ?_
+  fill_hole program in
+    exact HasProgramInO.of_encode (g := fun x : ℕ × ℕ => subResult (false, x.1.bits, x.2.bits, []))
+      (by
+        rintro ⟨m, n⟩
+        by_cases h : m < n
+        · simp [subResult, encode_nat_tree, h, Nat.sub_eq_zero_of_le h.le]
+        · simp [subResult, encode_nat_tree, h])
+      (by source_fun_prop [hasProgramIn_subResult])
 
 /-- Whether one of the compared bit strings still has a bit. -/
 def leContinues (x : Bool × List Bool × List Bool) :=
@@ -344,7 +448,7 @@ theorem hasProgramIn_lt :
   apply Bool.eq_iff_iff.mpr
   simp [leResult, BitList.leAux_eq]
 
-attribute [program] hasProgramIn_add hasProgramIn_le hasProgramIn_lt
+attribute [program] hasProgramIn_add hasProgramIn_sub hasProgramIn_le hasProgramIn_lt
 
 /-- Addition of one by the program of the addition; its growth is stated once here. -/
 theorem hasProgramIn_addOne :
@@ -390,5 +494,91 @@ theorem hasProgramIn_min :
   fill_hole program in source_fun_prop [Nat.min_def]
 
 attribute [program] hasProgramIn_max hasProgramIn_min
+
+/-- Whether the multiplier still has a bit. -/
+def mulContinues (x : ℕ × ℕ × List Bool) : Bool := !x.2.2.isEmpty
+
+/-- Add the multiplicand to the accumulator when the lowest remaining bit of the multiplier is set,
+and double the multiplicand. -/
+def mulStep (x : ℕ × ℕ × List Bool) :=
+  match x with
+  | (acc, a, b :: bs) => (if b then acc + a else acc, a + a, bs)
+  | _ => x
+
+/-- The multiplication loop as a source function: the accumulator plus the multiplicand times the
+remaining bits of the multiplier. -/
+def mulResult (x : ℕ × ℕ × List Bool) : ℕ := x.1 + x.2.1 * BitList.toNat x.2.2
+
+theorem hasProgramIn_mulContinues :
+    HasProgramIn mulContinues hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programMulContinues
+  fill_hole program in source_fun_prop [mulContinues]
+
+theorem hasProgramIn_mulStep :
+    HasProgramIn mulStep hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programMulStep
+  -- The code of a computed sum is not yet known to `dominated` (plan W84); for now it is given
+  -- here.
+  have hsum (m n : ℕ) : ⌜m + n⌝ₜ.size ≤ 4 * (⌜m⌝ₜ.size + ⌜n⌝ₜ.size) + 5 := by
+    have := Nat.length_bits_add_le m n
+    have := size_encode_nat_le_length_bits (m + n)
+    have := length_bits_le_size_encode m
+    have := length_bits_le_size_encode n
+    omega
+  fill_hole program in source_fun_prop (disch := dominated [hsum]) [mulStep]
+
+
+attribute [local program] hasProgramIn_mulContinues hasProgramIn_mulStep
+
+
+/-- The number of binary digits bounding a multiplication state, which the loop does not
+increase. -/
+def mulCount (x : ℕ × ℕ × List Bool) : ℕ :=
+  max x.1.bits.length x.2.1.bits.length + x.2.2.length
+
+theorem mulCount_size_growth : Dominated
+    (fun z : {p : (ℕ × ℕ × List Bool) × (ℕ × ℕ × List Bool) // mulCount p.2 ≤ mulCount p.1} =>
+      ⌜z.1.2⌝ₜ.size) (fun z => ⌜z.1.1⌝ₜ.size) := by
+  dominated [mulCount, size_encode_nat_le_length_bits, length_bits_le_size_encode,
+    size_encode_list_bool_le]
+
+theorem hasProgramIn_mulResult :
+    HasProgramIn mulResult hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size ^ 2)
+      IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programMulResult
+  fill_hole program in
+    source_fun_prop using loop (test := mulContinues) (next := mulStep) (finish := Prod.fst)
+      (invariant := fun x y => mulCount y ≤ mulCount x) (measure := fun x => x.2.2.length)
+      (step := fun x => ⌜x⌝ₜ.size) (stop := fun _ => 1) (space := fun x => ⌜x⌝ₜ.size)
+  case equation =>
+    rintro ⟨acc, a, bs⟩
+    cases bs with
+    | nil => simp [mulResult, mulContinues]
+    | cons b bs => cases b <;> simp [mulResult, mulContinues, mulStep] <;> ring
+  case initial => exact fun _ => le_rfl
+  case next_state =>
+    rintro x ⟨acc, a, _ | ⟨b, bs⟩⟩ hi ht
+    · simp [mulContinues] at ht
+    · have := Nat.length_bits_add_le acc a
+      have := Nat.length_bits_add_le a a
+      cases b <;> simp_all [mulStep, mulCount] <;> omega
+  case decreases =>
+    rintro x ⟨acc, a, _ | ⟨b, bs⟩⟩ _ ht <;> simp_all [mulContinues, mulStep]
+  case input_size => exact mulCount_size_growth
+  case check_peak => exact mulCount_size_growth
+  case step_peak => exact mulCount_size_growth
+  case stop_peak => exact mulCount_size_growth
+  case step_time => exact mulCount_size_growth
+  case step_pos => exact fun _ => Tree.size_pos _
+  case stop_pos => exact fun _ => Nat.zero_lt_one
+
+theorem hasProgramIn_mul :
+    HasProgramIn (fun x : ℕ × ℕ => x.1 * x.2) hole(⊢ program)
+      IsO(fun x => ⌜x⌝ₜ.size ^ 2) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programMul
+  have h (x : ℕ × ℕ) : x.1 * x.2 = mulResult (0, x.1, x.2.bits) := by simp [mulResult]
+  fill_hole program in source_fun_prop [h, hasProgramIn_mulResult]
+
+attribute [program] hasProgramIn_mul
 
 end Complexity.TreeProgram.Source

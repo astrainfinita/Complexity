@@ -108,6 +108,34 @@ theorem addCarry_bits (c : Bool) (m n : ℕ) :
       intro h
       cases a <;> cases b <;> cases c <;> simp_all
 
+theorem length_addCarry_le (c : Bool) (xs ys : List Bool) :
+    (addCarry c xs ys).length ≤ max xs.length ys.length + 1 := by
+  induction xs generalizing c ys with
+  | nil => cases c <;> simp [addCarry, length_increment_le]
+  | cons a xs ih =>
+    cases ys with
+    | nil =>
+      have := length_increment_le (a :: xs)
+      cases c <;> simp_all [addCarry]
+    | cons b ys =>
+      have := ih ((a && b) || (c && (a || b))) ys
+      simp only [addCarry, List.length_cons]
+      omega
+
+/-- A sum has at most one binary digit more than the larger summand. -/
+theorem _root_.Nat.length_bits_add_le (m n : ℕ) :
+    (m + n).bits.length ≤ max m.bits.length n.bits.length + 1 := by
+  simpa [addCarry_bits] using length_addCarry_le false m.bits n.bits
+
+/-- Appending low digits, the highest first, below a positive number. -/
+theorem _root_.Nat.bits_foldl_bit {n : ℕ} (hn : n ≠ 0) (ds : List Bool) :
+    (ds.foldl (fun m d => Nat.bit d m) n).bits = ds.reverse ++ n.bits := by
+  induction ds generalizing n with
+  | nil => simp
+  | cons d ds ih =>
+    rw [List.foldl_cons, ih (Nat.bit_ne_zero d hn), Nat.bits_append_bit _ _ fun h => absurd h hn]
+    simp
+
 /-- Compare from low to high; `c` is the comparison of the already consumed low digits. -/
 def leAux (c : Bool) : List Bool → List Bool → Bool
   | [], [] => c
