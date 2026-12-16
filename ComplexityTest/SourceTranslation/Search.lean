@@ -130,8 +130,13 @@ example := (by source_fun_prop : HasProgramInO doubleReverse programDoubleRevers
 
 private def duplicate (x : Bool) : Bool × Bool := (x, x)
 
--- A definition whose value is a constructor is assembled only without a selected implementation:
--- inside a tuple, a constructor or a branch, the selected one is used.
+-- Inside a tuple, a constructor or a branch, the selected implementation of `duplicate` is used.
+-- Before 2026-12-16 the assembly also unfolded an ordinary definition whose value is a
+-- constructor, and these examples guarded that it did so only without a selected implementation
+-- (`hasSelectedImplementation` in `assembly?`). It now unfolds only reducible ones, so for
+-- `duplicate` they hold with or without that check. The `abbrev` example below guards it where the
+-- assembly would unfold, and the `opaqueFinVec` examples of `SourceTranslation/Dependent` where it
+-- would use a view.
 example {program : Value → Code Value} {t p : Bool → ℕ}
     (_selected : HasProgramInO duplicate program t p) :=
   (by source_fun_prop : HasProgramInO (fun x => (duplicate x, x))
@@ -142,17 +147,39 @@ example {program : Value → Code Value} {t p : Bool → ℕ}
   (by source_fun_prop : HasProgramInO (fun x => some (duplicate x))
     (fun v => do let w ← program v; Code.eval ((Expr.ofTree ⌜()⌝ₜ).pair w.expression)) _ _)
 
+private abbrev duplicateReducible (x : Bool) : Bool × Bool := (x, x)
+
+-- Guards that a reducible definition whose value is a constructor is assembled only without a
+-- selected implementation: with one, inside a tuple, the selected one is used (without the check
+-- in `assembly?` this example fails). That holds inside a constructor only: as the head of a
+-- request, a reducible definition is unfolded before a selected implementation is looked up
+-- (plan W127).
+example {program : Value → Code Value} {t p : Bool → ℕ}
+    (_selected : HasProgramInO duplicateReducible program t p) :=
+  (by source_fun_prop : HasProgramInO (fun x => (duplicateReducible x, x))
+    (fun v => do let w ← program v; let z ← pure v; w.pair z) _ _)
+
 private def duplicateBranch (x : Bool × Bool) :=
   match x.1 with | true => (duplicate x.2, x.1) | false => ((x.2, x.2), x.1)
 
--- Assembled in one step, the branch takes constant time; with the selected implementation, its
--- time `t` is charged, and `dominated` does not prove it bounded by a constant, though on the
--- finite type `Bool` it is.
+-- Listed, `duplicate` is not unfolded inside the constructor being assembled, only later as the
+-- head of a request of its own (plan W126): the branch is not assembled in one step, but it still
+-- takes constant time. With the selected implementation, its time `t` is charged, and `dominated`
+-- does not prove it bounded by a constant, though on the finite type `Bool` it is.
 example : ∃ q u, HasProgramInO duplicateBranch q (fun _ => 1) u := by
   refine ⟨?q, ?u, ?h⟩
   case h =>
-    source_fun_prop [duplicateBranch]
+    source_fun_prop [duplicateBranch, duplicate]
 
+-- Guards that a branch uses the selected implementation of `duplicate`: it is not listed, so
+-- without the selected implementation this translation fails.
+example {program : Value → Code Value} {t p : Bool → ℕ}
+    (_selected : HasProgramInO duplicate program t p) :=
+  (by source_fun_prop [duplicateBranch] : HasProgramInO duplicateBranch _ _ _)
+
+-- Records that the time `t` of the selected implementation is then not proved constant. This
+-- example passes as well where the translation fails, so it does not show that the selected
+-- implementation is used; the example above does.
 example {program : Value → Code Value} {t p : Bool → ℕ}
     (_selected : HasProgramInO duplicate program t p) : True := by
   fail_if_success
@@ -162,6 +189,14 @@ example {program : Value → Code Value} {t p : Bool → ℕ}
         source_fun_prop [duplicateBranch]
         done
   trivial
+
+-- Records a limit (the kind of plan W38): without `duplicate` listed, the branch fails, and the
+-- search goes on to compose the `match` with its branches as closures, throwing while looking for
+-- their encoding instead of reporting `duplicate`. A failure in a branch was reported in this way
+-- before this definition needed to be listed.
+/-- (Unit → (Bool × Bool) × Bool) × (Unit → (Bool × Bool) × Bool) -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop [duplicateBranch] : HasProgramInO duplicateBranch _ _ _)
 
 end LocalPriority
 

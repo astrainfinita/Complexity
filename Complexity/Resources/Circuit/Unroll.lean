@@ -51,7 +51,7 @@ theorem hasProgramIn_unrollStep : HasProgramIn unrollStep hole(⊢ program)
   abstract_hole program using programUnrollStep
   fill_hole program in
     source_fun_prop (disch := dominated [unrollStepScale, relabelScale, keepScale, compScale,
-      Circuit.size_relabel, Circuit.size_keepInputs, Circuit.size_comp])
+      Circuit.size_relabel, Circuit.size_keepInputs, Circuit.size_comp]) [unrollStep]
 
 /-- The arguments of `Circuit.unroll`: the width, the step circuit and the number of layers. -/
 abbrev UnrollInput := Σ n, Circuit .booleanAlgebra (n + 1) n × ℕ

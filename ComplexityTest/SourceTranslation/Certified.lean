@@ -141,7 +141,7 @@ theorem hasProgramIn_singletonIndexed :
     HasProgramIn singletonIndexed hole(⊢ program) IsO(fun _ => 1)
     IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programSingletonIndexed
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [singletonIndexed]
 
 /-- info: 2 -/
 #guard_msgs in

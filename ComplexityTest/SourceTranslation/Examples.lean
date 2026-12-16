@@ -216,7 +216,7 @@ inductive Tagged (α : Type*) where
 
 def packedReverse {α : Type*} (xs : List α) : Packed α := ⟨xs.reverse, xs⟩
 
-example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
+example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop [packedReverse] :
     HasProgramInO (packedReverse : List α → Packed α) _ _ _)
 
 example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
@@ -419,7 +419,7 @@ theorem foldReverse_fdtisp {α : Type*} [UniqueEncoding Tree α] :
 
 def collectStep {α : Type*} (acc : List α) (x : α) := x :: acc
 
-example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop :
+example {α : Type*} [UniqueEncoding Tree α] := (by source_fun_prop [collectStep] :
     HasProgramInO (fun xs : List α => xs.foldl collectStep []) _ _ _)
 
 -- Both a registered traversal and a callback returning nil compose through the fold rule.

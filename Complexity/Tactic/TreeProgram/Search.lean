@@ -60,10 +60,10 @@ structure Session where
   with the position of its entry; a class method is unfolded as `simp` unfolds it, to the field of
   the instance it is called with. A data projection is not unfolded, listed or not. Any other
   definition is unfolded only if it is reducible; otherwise a call of it needs a listed equation or
-  implementation, or a selected implementation of its own. That some rules still unfold a
-  definition at default transparency without the list is the present state, not a decision (plan
-  W70; see `source_fun_prop`). The list holds for the whole request, including the callbacks of its
-  method. -/
+  implementation, or a selected implementation of its own. That views, compared at default
+  transparency, still see through an instance given by an ordinary definition is the present
+  state, not a decision (plan W112; see `source_fun_prop`). The list holds for the whole request,
+  including the callbacks of its method. -/
   definitions : NameMap Nat
   /-- The equations the user lists for this request, each a proof of `∀ xs, lhs = rhs` to be used
   from left to right, with the universe parameters it is stated in and the position of its entry,

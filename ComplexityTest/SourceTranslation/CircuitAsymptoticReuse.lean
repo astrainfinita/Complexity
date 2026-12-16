@@ -55,6 +55,6 @@ example : (fun x : StoredKeep => ⌜keepFn x.1⌝ₜ) ∈ FP .tree :=
 example : HasProgramInO preserve hole(⊢ program)
     (fun x => ⌜x⌝ₜ.size + hasProgramIn_keepFn.time ⟨x.1, x.2.1, x.2.2⟩)
     (fun x => ⌜preserve x⌝ₜ.size + ⌜x⌝ₜ.size + hasProgramIn_keepFn.peak ⟨x.1, x.2.1, x.2.2⟩) := by
-  fill_hole program in source_fun_prop (disch := dominated [preserve])
+  fill_hole program in source_fun_prop (disch := dominated [preserve]) [preserve]
 
 end ComplexityTest.SourceTranslation.CircuitAsymptoticReuse

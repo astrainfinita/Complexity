@@ -134,7 +134,7 @@ theorem hasProgramIn_relabelTest : HasProgramIn relabelTest hole(⊢ program)
 theorem hasProgramIn_relabelNextFn : HasProgramIn relabelNextFn hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programRelabelNextFn
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [relabelNextFn]
 
 -- For now the finish and resume callbacks keep their degrees: their costs are inside a match on
 -- the circuit, which `dominated` compares pointwise only on `IsPoly` goals.
@@ -269,7 +269,7 @@ theorem hasProgramIn_compTest :
 theorem hasProgramIn_compNextFn :
     HasProgramIn compNextFn hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programCompNextFn
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [compNextFn]
 
 @[program] theorem hasProgramIn_compOutputs :
     HasProgramIn compOutputs hole(⊢ program) IsO(fun _ => 1) IsO(fun x => ⌜x⌝ₜ.size) := by
@@ -414,7 +414,7 @@ theorem hasProgramIn_keepWiresTest : HasProgramIn keepWiresTest hole(⊢ program
 theorem hasProgramIn_keepWiresNextFn : HasProgramIn keepWiresNextFn hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programKeepWiresNextFn
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [keepWiresNextFn]
 
 theorem hasProgramIn_keepWiresFinishFn : HasProgramIn keepWiresFinishFn hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by

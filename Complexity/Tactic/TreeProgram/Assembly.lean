@@ -407,9 +407,11 @@ open Lean Meta in
 /-- An assembly of the code of `e` from the code `code` of the input `x`, with the equation
 `A.eval code = ⌜e⌝ₜ`: a field of a field of the input is read, a closed value is a constant, a
 constructor assembles its fields by its encoding equation, and a value with a registered
-`source_view` code equation `⌜e⌝ₜ = ⌜w⌝ₜ` is assembled through `w`. A definition whose value is a
-constructor is unfolded at the `root`, where its selected implementations have been tried, and
-inside only if it has none; otherwise the search computes it by them. -/
+`source_view` code equation `⌜e⌝ₜ = ⌜w⌝ₜ` is assembled through `w`. A reducible definition whose
+value is a constructor (`CNF.Literal.pos`) is unfolded at the `root`, where its selected
+implementations have been tried, and inside only if it has none; otherwise the search computes it
+by them. Other definitions are not unfolded here, listed or not; that a listed one is unfolded
+only once it is a request of its own is the present state (plan W126). -/
 private partial def assembly? (x code e : Lean.Expr) (root := false)
     (encoded? : Option Lean.Expr := none) (visited : Array Lean.Expr := #[])
     (viewFuel : Nat := 8) : MetaM (Option (Lean.Expr × Lean.Expr)) := do
@@ -453,9 +455,9 @@ private partial def assembly? (x code e : Lean.Expr) (root := false)
             (viewFuel := viewFuel - 1) | return none
         stated A (← mkEqTrans hw (← mkEqSymm h))
       if res.isSome then return res
-  -- A definition whose value is a constructor application is unfolded once, as by
+  -- A reducible definition whose value is a constructor application is unfolded once, as by
   -- `constructorRule`.
-  let some value ← withTransparency .default <| unfoldDefinition? e | return none
+  let some value ← withReducible <| unfoldDefinition? e | return none
   let value := value.headBeta
   unless ← isConstructorApp value do return none
   let some (A, h) ← assembly? x code value (visited := visited) (viewFuel := viewFuel) | return none

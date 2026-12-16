@@ -41,7 +41,7 @@ theorem hasProgramIn_swapPair {α β : Type*} [UniqueEncoding Tree α] [UniqueEn
     HasProgramIn (swapPair : α × β → β × α) hole(⊢ program) IsO(fun _ => 1)
       IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programSwapPair
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [swapPair]
 
 -- Its uses at types depending on the input need no rule for it.
 example := (by source_fun_prop :

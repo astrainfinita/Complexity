@@ -24,20 +24,20 @@ example : HasProgramInO relabelFinishFn programRelabelFinishFn
 
 def rewire (x : RelabelInput) : Σ n, Σ m, Circuit .booleanAlgebra n m :=
   ⟨x.k, x.m, x.circuit.relabel x.wires.get⟩
-example := (by source_fun_prop : HasProgramInO rewire _ _ _)
+example := (by source_fun_prop [rewire] : HasProgramInO rewire _ _ _)
 
 def pipeline (x : CompInput) : Σ n, Σ m, Circuit .booleanAlgebra n m :=
   ⟨x.n, x.k, x.first.comp x.second⟩
-example := (by source_fun_prop : HasProgramInO pipeline _ _ _)
+example := (by source_fun_prop [pipeline] : HasProgramInO pipeline _ _ _)
 
 def preserve (x : Σ n, Σ m, Circuit .booleanAlgebra n m) :
     Σ n, Σ m, Circuit .booleanAlgebra n m := ⟨x.1, x.1 + x.2.1, x.2.2.keepInputs⟩
-example := (by source_fun_prop : HasProgramInO preserve _ _ _)
+example := (by source_fun_prop [preserve] : HasProgramInO preserve _ _ _)
 
 def layers (x : Σ n, Circuit .booleanAlgebra (n + 1) n × ℕ) :
     Σ n, Σ m, Circuit .booleanAlgebra n m :=
   ⟨x.1 + x.2.2, x.1, x.2.1.unroll x.2.2⟩
-example := (by source_fun_prop : HasProgramInO layers _ _ _)
+example := (by source_fun_prop [layers] : HasProgramInO layers _ _ _)
 
 /-- Rewiring an already represented set of inputs, retaining the same input count. The table is
 stored as a `FinVector`. -/
@@ -53,7 +53,7 @@ abbrev StoredRelabelInput := Σ n, Σ m, Circuit .booleanAlgebra n m × FinVecto
     (IsPoly fun x => ⌜x⌝ₜ.size) (IsPoly fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programRewireStored
   fill_hole program in source_fun_prop (disch := dominated [relabelScale, Circuit.size_relabel,
-    Circuit.outputs_le_size_encode, Circuit.size_le_size_encode])
+    Circuit.outputs_le_size_encode, Circuit.size_le_size_encode]) [rewireStored]
 
 -- Guards the forms in which programs build and match circuits: the constructors with `v.get` for
 -- a `FinVector` `v`, `Circuit.casesFinVector`, and `mapOutputs`, `keepWires` and `relabel` at
@@ -130,6 +130,6 @@ def layersStored (x : Σ n, Circuit .booleanAlgebra (n + 1) n × List Unit) :
 -- size, with the step's gate count times the layer count.
 theorem layersStored_fp : layersStored ∈ FP .tree := by
   model_fun_prop (disch := dominated [unrollScale, Circuit.outputs_le_size_encode,
-    Circuit.size_le_size_encode, length_le_codeSize])
+    Circuit.size_le_size_encode, length_le_codeSize]) [layersStored]
 
 end ComplexityTest.SourceTranslation.CircuitComposition

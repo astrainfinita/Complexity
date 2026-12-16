@@ -52,7 +52,7 @@ theorem toKSAT_correct (input : Σ n, Circuit .booleanAlgebra n 1) :
 @[program] theorem hasProgramIn_toKSAT : HasProgramIn toKSAT hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size ^ 2) IsO(fun x => ⌜x⌝ₜ.size ^ 2) := by
   abstract_hole program using programToKSAT
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [toKSAT]
 
 theorem toKSAT_fp : toKSAT ∈ FP .sizeCostTree := by
   model_fun_prop

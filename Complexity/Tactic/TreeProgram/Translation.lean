@@ -229,9 +229,10 @@ other direction) is replaced by the right side, and a listed implementation is u
 an entry that is not used is an error. A data projection such as `Recursion.finish` is not
 unfolded, listed or not. Any other definition, the source function itself included, is unfolded
 only if it is reducible:
-`source_fun_prop [f]` translates `f` from its definition. That some rules still unfold a definition
-at default transparency without the list (views, and definitions whose value is a constructor) is
-the present state (plan W70).
+`source_fun_prop [f]` translates `f` from its definition. That views still compare their left
+sides with a call at default transparency, so that an instance given by an ordinary definition is
+seen through, is the present state (plan W112); so is that a listed definition inside a constructor
+built in one step is unfolded only as a request of its own, which costs a pairing (plan W126).
 `using recursion (…)` and `using loop (…)` compile the source by that method from the given
 callbacks, leaving the method's obligations as goals. The growth comparisons left are closed by
 `dominated` when it closes them completely, or by the discharger given as `(disch := tac)`,
@@ -586,10 +587,11 @@ private def constructorRule (search : Lean.Expr → FunPropM (Option Result)) (g
     FunPropM (Option Result) :=
   lambdaTelescope (goal.getArg! 4) fun xs body => do
     let #[x] := xs | return none
-    -- A definition whose value is a constructor application, such as `Circuit.id`, is unfolded
-    -- once to expose it; nothing else is computed.
+    -- A reducible definition whose value is a constructor application is unfolded once to expose
+    -- it; nothing else is computed. Whether a request still arrives here with such a head, the
+    -- normal form having unfolded reducible heads already, is not established (plan W70).
     let body ← if ← isConstructorApp body then pure body else do
-      let some value ← withTransparency .default <| unfoldDefinition? body | return none
+      let some value ← withReducible <| unfoldDefinition? body | return none
       let value := value.headBeta
       unless (← isConstructorApp value) && (← constructorEncoding value).isSome do return none
       pure value
@@ -979,8 +981,9 @@ private partial def sourceSearch (session : Search.Session)
       if let some name := encodedCall then
         session.reject ancestors (Search.recursionMessage name)
         return none
-      -- So is a definition whose value is such a constructor, after its selected implementations;
-      -- otherwise a constructor is built from its fields, also as the value of a definition.
+      -- So is a reducible definition whose value is such a constructor, after its selected
+      -- implementations; otherwise a constructor is built from its fields, also as the value of a
+      -- reducible definition.
       if info?.any fun info => info.isCtor || info.isDefinition then
         if info?.any (·.isDefinition) then
           if let some r ← Search.attempt (assembleRule goal (target.getArg! decl.funArgId)) then
