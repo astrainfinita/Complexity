@@ -34,7 +34,7 @@ def normalizeProjections (e : Lean.Expr) (only? : Option FVarId := none) : MetaM
       let typeFormer ← forallTelescopeReducing (← inferType reduced) fun _ result =>
         pure result.isSort
       unless typeFormer do
-        let value ← whnf reduced
+        let value ← withReducible (whnf reduced)
         unless value.isProj do reduced := value
     return if reduced == e then .done e else .visit reduced)
 
@@ -96,8 +96,8 @@ partial def packValues (xs : List Lean.Expr) : MetaM Packed := do
 Returns `(outer, inner)` with `outer ∘ inner` definitionally equal to the original function.
 No-op decompositions are rejected; ordinary function decomposition should be tried first.
 The definition at the head of the body is not unfolded: a called definition needs a selected
-implementation on the fields it is applied to. A definition under a data projection is still
-unfolded, by `normalizeProjections`. -/
+implementation on the fields it is applied to. Nor is a definition under a data projection:
+`normalizeProjections` reduces a projection at reducible transparency. -/
 def decomposition? (fn : Lean.Expr) : MetaM (Option (Lean.Expr × Lean.Expr)) := do
   let .forallE _ inputType _ _ ← whnf (← inferType fn) | return none
   withLocalDeclD `input inputType fun input =>

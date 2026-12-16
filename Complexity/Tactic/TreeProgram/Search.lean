@@ -56,8 +56,9 @@ structure Session where
   request, including branch callbacks. -/
   results : IO.Ref (Std.HashMap Expr Expr)
   /-- The definitions the user lists for this request (`source_fun_prop [f]`, `[(· == ·)]`),
-  unfolded one level where they are called, each with the position of its entry; a class method is
-  unfolded as `simp` unfolds it, to the field of the instance it is called with. Any other
+  unfolded one level where they are called or where a data projection reads a field of them, each
+  with the position of its entry; a class method is unfolded as `simp` unfolds it, to the field of
+  the instance it is called with. A data projection is not unfolded, listed or not. Any other
   definition is unfolded only if it is reducible; otherwise a call of it needs a listed equation or
   implementation, or a selected implementation of its own. That some rules still unfold a
   definition at default transparency without the list is the present state, not a decision (plan

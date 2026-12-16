@@ -145,9 +145,11 @@ example := (by source_fun_prop :
 /-- A helper whose value has an index, called under a data projection below. -/
 def shiftOf {n : ℕ} (j : Fin n) : Fin (n + n) := Fin.natAdd n j
 
--- Records a remaining path of plan W70: a called definition under a data projection is still
--- unfolded, so this call translates without a selected implementation of `shiftOf`. Once that
--- path is closed, this example is rejected like the one for `lenOf` above.
+-- Guards that a called definition under a data projection is not unfolded: the call is rejected
+-- like the one for `lenOf` above (plan W70). Before 2026-12-16 reading the projection at default
+-- transparency unfolded `shiftOf`, and this source translated without a selected implementation.
+/-- `shiftOf` needs a selected implementation with the index in its input -/
+#guard_msgs (substring := true) in
 example := (by source_fun_prop :
   HasProgramInO (fun x : (Σ n, Fin n) × ℕ => (shiftOf x.1.2).val + x.2) _ _ _)
 
@@ -159,28 +161,191 @@ structure Pt where
 
 instance : Add Pt := ⟨fun p q => ⟨p.x + q.x, p.y + q.y⟩⟩
 
--- Records the same remaining path of plan W70 for a class method: `getFunctionData?` and
--- `normalizeProjections` read a data projection at default transparency, so under `.x` the `+` of
--- `Pt` is unfolded through its instance and this source translates by the program of `+` on ℕ.
--- Called without a projection, the same `+` is rejected (below). Once that path is closed, the
--- first example is rejected like the second.
-theorem hasProgramIn_addPtX : HasProgramIn (fun x : Pt × Pt => (x.1 + x.2).x) hole(⊢ program)
-    IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
-  abstract_hole program using programAddPtX
-  fill_hole program in source_fun_prop
-
--- The program is that of `+` on ℕ.
-open Lean in
-run_elab do
-  let some program := ((← getEnv).find? ``programAddPtX).bind (·.value?)
-    | throwError "`programAddPtX` has no value"
-  unless program.getUsedConstants.contains ``programAdd do
-    throwError "`programAddPtX` does not call `programAdd`"
+-- Guards that a class method under a data projection is not unfolded through its instance: under
+-- `.x` the sum is computed first and its field read, so that the `+` of `Pt` is rejected as it is
+-- without a projection (the second example; plan W70). Before 2026-12-16 the projection was read
+-- at default transparency, which unfolded the `+` of `Pt` through its instance, and the first
+-- source translated by the program of `+` on ℕ.
+/-- error: source translation: `HAdd.hAdd` at `HAdd Pt Pt Pt` needs a selected implementation -/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop : HasProgramInO (fun x : Pt × Pt => (x.1 + x.2).x) _ _ _)
 
 /-- error: source translation: `HAdd.hAdd` at `HAdd Pt Pt Pt` needs a selected implementation -/
 #guard_msgs (substring := true) in
 example := (by source_fun_prop :
   HasProgramInO (fun x : (Pt × Pt) × Bool => (x.1.1 + x.1.2, x.2)) _ _ _)
+
+/-- A point computed from a number, with a selected implementation (below). -/
+def ptOf (n : ℕ) : Pt := ⟨n, n + 1⟩
+
+theorem hasProgramIn_ptOf : HasProgramIn ptOf hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programPtOf
+  fill_hole program in source_fun_prop [ptOf]
+
+section
+attribute [local program] hasProgramIn_ptOf
+
+theorem hasProgramIn_ptOf_y : HasProgramIn (fun n : ℕ => (ptOf n).y)
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programPtOfY
+  fill_hole program in source_fun_prop
+
+-- Guards a field of a structure that a function with a selected implementation returns: the
+-- structure is computed by that implementation and its field read; the program of the caller
+-- mentions `programPtOf`.
+open Lean in
+run_elab do
+  let some program := ((← getEnv).find? ``programPtOfY).bind (·.value?)
+    | throwError "`programPtOfY` has no value"
+  unless program.getUsedConstants.contains ``programPtOf do
+    throwError "`programPtOfY` does not call `programPtOf`"
+
+/-- Two points computed from a number, with a selected implementation (below). -/
+def ptsOf (n : ℕ) : Pt × Pt := (ptOf n, ⟨n + 2, n⟩)
+
+theorem hasProgramIn_ptsOf :
+    HasProgramIn ptsOf hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programPtsOf
+  fill_hole program in source_fun_prop [ptsOf]
+
+attribute [local program] hasProgramIn_ptsOf
+
+theorem hasProgramIn_ptsOf_snd_x : HasProgramIn (fun n : ℕ => (ptsOf n).2.x)
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programPtsOfSndX
+  fill_hole program in source_fun_prop
+
+-- Guards two levels of fields of a structure that a function with a selected implementation
+-- returns: the innermost structure `ptsOf n` depends on the input, so it is computed by that
+-- implementation and the fields read; the program of the caller mentions `programPtsOf`.
+open Lean in
+run_elab do
+  let some program := ((← getEnv).find? ``programPtsOfSndX).bind (·.value?)
+    | throwError "`programPtsOfSndX` has no value"
+  unless program.getUsedConstants.contains ``programPtsOf do
+    throwError "`programPtsOfSndX` does not call `programPtsOf`"
+
+end
+
+section Nested
+
+/-! Nested data projections. The structure that a chain of data projections reads from is the
+innermost one: `fnExt` in `fnExt.f`, which is `FnBase.f fnExt.toFnBase` as `FnExt` extends
+`FnBase`, and `fnPair` in `fnPair.2.1`. A listed definition there is unfolded one level, as
+`simp only [fnExt]` does; one not listed is reported by the field read. Before 2026-12-16 only the
+structure of the outer projection was looked at: the inner projection (`FnExt.toFnBase`,
+`Prod.snd`) was reported, and listing the definition did not help. -/
+
+/-- Functions as fields. -/
+structure FnBase where
+  f : ℕ → ℕ
+
+/-- A structure extending `FnBase`. -/
+structure FnExt extends FnBase where
+  g : ℕ → ℕ
+
+/-- A structure of functions, closed. -/
+def fnExt : FnExt := { f := fun n => n + 1, g := fun n => n }
+
+/-- A closed pair holding a function. -/
+def fnPair : ℕ × ((ℕ → ℕ) × ℕ) := (0, (fun n => n + 1, 0))
+
+-- Guards the listed definition below the parent projection of `extends`.
+example := (by source_fun_prop [fnExt] : HasProgramInO (fun x : ℕ => fnExt.f x) _ _ _)
+
+-- Guards the listed definition below two projections of pairs.
+example := (by source_fun_prop [fnPair] : HasProgramInO (fun x : ℕ => fnPair.2.1 x) _ _ _)
+
+-- Guards the report where the innermost structure is not listed: it names the field read, the
+-- whole chain, and the definition to list.
+/-- error: source translation: `fnExt.f` needs a selected implementation (register one with
+`[program]`, or unfold `fnExt` with `source_fun_prop [fnExt]`) -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ => fnExt.f x) _ _ _)
+
+/-- error: source translation: `fnPair.2.1` needs a selected implementation (register one with
+`[program]`, or unfold `fnPair` with `source_fun_prop [fnPair]`) -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ => fnPair.2.1 x) _ _ _)
+
+/-- A structure whose field gives a structure of functions. -/
+structure FnFamily where
+  foo : ℕ → FnBase
+
+/-- A closed family. -/
+def fnFamily : FnFamily := ⟨fun n => ⟨fun m => n + m⟩⟩
+
+-- Guards a projection in the chain that takes an argument besides its structure, here the input:
+-- the listed `fnFamily` is unfolded below it.
+example := (by source_fun_prop [fnFamily] :
+  HasProgramInO (fun x : ℕ => (fnFamily.foo x).f x) _ _ _)
+
+-- Records a limit (the kind of plan W38): where the structure read, `fnFamily.foo x`, depends on
+-- the input, it is computed first, by the composition, but its fields are functions, which have no
+-- code, and the composition throws while looking for its encoding. Listing `fnFamily` (above)
+-- translates it. If the composition reports this instead, the message changes.
+/-- error: failed to synthesize
+  UniqueEncoding Complexity.Tree (FnBase × ℕ)
+
+Hint: Additional diagnostic information may be available using the `set_option diagnostics true`
+command. -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ => (fnFamily.foo x).f x) _ _ _)
+
+/-- A family of points. -/
+structure PtFamily where
+  foo : ℕ → Pt
+
+/-- A closed family of points. -/
+def ptFamily : PtFamily := ⟨fun n => ⟨n, n + 1⟩⟩
+
+theorem hasProgramIn_ptFamilyFoo : HasProgramIn (fun n => ptFamily.foo n) hole(⊢ program)
+    (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programPtFamilyFoo
+  fill_hole program in source_fun_prop [ptFamily]
+
+-- Guards that a structure read that depends on the input, `ptFamily.foo x`, is a request of its
+-- own before anything is reported: without a selected implementation, that request reports its
+-- field read, `ptFamily.foo`, and the definition to list.
+/-- error: source translation: `ptFamily.foo` needs a selected implementation (register one with
+`[program]`, or unfold `ptFamily` with `source_fun_prop [ptFamily]`)
+source path: fun x => (ptFamily.foo x).y → fun x => ptFamily.foo x -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ => (ptFamily.foo x).y) _ _ _)
+
+section
+attribute [local program] hasProgramIn_ptFamilyFoo
+
+theorem hasProgramIn_ptFamilyFoo_y : HasProgramIn (fun x : ℕ => (ptFamily.foo x).y)
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programPtFamilyFooY
+  fill_hole program in source_fun_prop
+
+-- Guards the same with a selected implementation of `ptFamily.foo`: the point is computed by it
+-- and its field read; the program of the caller mentions `programPtFamilyFoo`.
+open Lean in
+run_elab do
+  let some program := ((← getEnv).find? ``programPtFamilyFooY).bind (·.value?)
+    | throwError "`programPtFamilyFooY` has no value"
+  unless program.getUsedConstants.contains ``programPtFamilyFoo do
+    throwError "`programPtFamilyFooY` does not call `programPtFamilyFoo`"
+
+end
+
+/-- A recursive definition giving a structure of functions. -/
+def fnExtRec : ℕ → FnExt
+  | 0 => fnExt
+  | n + 1 => fnExtRec n
+
+-- Guards the hint where the innermost structure is a recursive definition that is not listed: a
+-- recursive definition is not unfolded even when listed, so the hint is an equation for the field
+-- read.
+/-- error: source translation: `(fnExtRec 2).f` needs a selected implementation (register one with
+`[program]`, or list an equation for it in `source_fun_prop [...]`) -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ => (fnExtRec 2).f x) _ _ _)
+
+end Nested
 
 -- Pure environment extraction must not reproduce itself as a subgoal.
 open Lean in
@@ -190,6 +355,104 @@ run_elab do
     (⟨p.1.1, p.1.2.1, p.2⟩ : Σ n, (Fin n → Nat) × Fin n))) none
   if (← Environment.decomposition? fn).isSome then
     throwError "environment decomposition made no progress"
+
+-- Guards that normalizing a data projection unfolds no definition: the projection of a
+-- constructor is its field as written, `a + b`, not `a.add b`, the sum unfolded through its
+-- instance (plan W70). No translation in the library or the tests depends on this; before
+-- 2026-12-16 the field was reduced at default transparency.
+open Lean Meta in
+run_elab do
+  let fn ← instantiateMVars (← Elab.Term.elabTerm
+    (← `(fun (a b : ℕ) (h : a + b < 10) => (⟨a + b, h⟩ : Fin 10).val)) none)
+  lambdaTelescope fn fun _ body => do
+    let value ← Environment.normalizeProjections body
+    unless value.isAppOfArity ``HAdd.hAdd 6 do
+      throwError "`normalizeProjections` gives `{value}`, not the sum"
+
+section Numeral
+
+/-! The numeral `0 : Fin (x + 2)`, at a type depending on the input, under `Fin.castSucc`,
+`Fin.succ` and the value `↑`. A data projection of the numeral is not reduced through its instance,
+so that `↑(0 : Fin (x + 2))` is not unfolded to `0 % (x + 2)`, which has no selected implementation
+(plan W105 (2b)). Before 2026-12-16 the first example of `castSuccZero` and those of
+`castSuccCastSuccZero`, `succZero` and `valZero` failed with
+`` `HMod.hMod` at `HMod ℕ ℕ ℕ` needs a selected implementation ``; the other five passed and guard
+the neighbouring forms. -/
+
+/-- `castSucc` of the numeral. -/
+def castSuccZero (x : ℕ) : Fin (x + 2 + 1) := Fin.castSucc (0 : Fin (x + 2))
+example := (by source_fun_prop [castSuccZero] : HasProgramInO castSuccZero _ _ _)
+
+/-- The numeral alone. -/
+def numeralZero (x : ℕ) : Fin (x + 2) := (0 : Fin (x + 2))
+example := (by source_fun_prop [numeralZero] : HasProgramInO numeralZero _ _ _)
+
+/-- Two `castSucc`s of the numeral. -/
+def castSuccCastSuccZero (x : ℕ) : Fin (x + 2 + 1 + 1) :=
+  Fin.castSucc (Fin.castSucc (0 : Fin (x + 2)))
+example := (by source_fun_prop [castSuccCastSuccZero] :
+  HasProgramInO castSuccCastSuccZero _ _ _)
+
+/-- `castSucc` of zero written as `Fin.mk`. -/
+def castSuccMkZero (x : ℕ) : Fin (x + 2 + 1) := Fin.castSucc ⟨0, by omega⟩
+example := (by source_fun_prop [castSuccMkZero] : HasProgramInO castSuccMkZero _ _ _)
+
+/-- `succ` of the numeral. -/
+def succZero (x : ℕ) : Fin (x + 2 + 1) := Fin.succ (0 : Fin (x + 2))
+example := (by source_fun_prop [succZero] : HasProgramInO succZero _ _ _)
+
+/-- `castSucc` of `Fin.last`. -/
+def castSuccLast (x : ℕ) : Fin (x + 2 + 1) := Fin.castSucc (Fin.last (x + 1))
+example := (by source_fun_prop [castSuccLast] : HasProgramInO castSuccLast _ _ _)
+
+/-- The value of the numeral, a natural number. -/
+def valZero (x : ℕ) : ℕ := ((0 : Fin (x + 2)) : ℕ)
+example := (by source_fun_prop [valZero] : HasProgramInO valZero _ _ _)
+
+/-- Two `castSucc`s of `Fin.last`: one view step leaves `↑(castSucc (last x))`. -/
+def castSuccCastSuccLast (x : ℕ) : Fin (x + 1 + 1 + 1) :=
+  Fin.castSucc (Fin.castSucc (Fin.last x))
+example := (by source_fun_prop [castSuccCastSuccLast] :
+  HasProgramInO castSuccCastSuccLast _ _ _)
+
+/-- A view equation doing both steps of `castSuccZero` at once. -/
+theorem val_castSucc_zero (n : ℕ) : ((Fin.castSucc (0 : Fin (n + 2)) : Fin (n + 2 + 1)) : ℕ) = 0 :=
+  rfl
+
+section
+attribute [local source_view] val_castSucc_zero
+example := (by source_fun_prop [castSuccZero] : HasProgramInO castSuccZero _ _ _)
+end
+
+/-! The numerals `1` and `2` are computed through their values, by the views `Fin.val_one` and
+`Fin.val_two` (2026-12-16; before, they failed with
+`` `OfNat.ofNat` needs a selected implementation ``). -/
+
+/-- The numeral one. -/
+def numeralOne (x : ℕ) : Fin (x + 2) := (1 : Fin (x + 2))
+example := (by source_fun_prop [numeralOne] : HasProgramInO numeralOne _ _ _)
+
+/-- The value of the numeral one. -/
+def valOne (x : ℕ) : ℕ := ((1 : Fin (x + 2)) : ℕ)
+example := (by source_fun_prop [valOne] : HasProgramInO valOne _ _ _)
+
+/-- The value of the numeral two. -/
+def valTwo (x : ℕ) : ℕ := ((2 : Fin (x + 3)) : ℕ)
+example := (by source_fun_prop [valTwo] : HasProgramInO valTwo _ _ _)
+
+/-- The value of the numeral three. -/
+def valThree (x : ℕ) : ℕ := ((3 : Fin (x + 4)) : ℕ)
+
+-- Records a limit: a numeral at a type depending on the input is computed only through a view of
+-- its value, and Lean states such views for `0`, `1` and `2` only. If a general rule for numerals
+-- is added, this example passes.
+/-- error: source translation: `OfNat.ofNat` needs a selected implementation (register one with
+`[program]`, or list `OfNat.ofNat` or an equation for it in `source_fun_prop [...]`)
+source path: valThree → fun x => ↑3 → fun x => 3 -/
+#guard_msgs in
+example := (by source_fun_prop [valThree] : HasProgramInO valThree _ _ _)
+
+end Numeral
 
 section Let
 
@@ -247,12 +510,12 @@ theorem hasProgramIn_letTwo : HasProgramIn (fun x : ℕ × ℕ =>
 
 run_meta expectCalls ``programLetTwo ``programAdd 2
 
--- Records where a value that the body needs is computed. Lean states the proof below about
+-- Guards where a value that the body needs is computed. Lean states the proof below about
 -- `↑(Fin.last (x.1 + x.2))`, not about a variable `i`, so the body type-checks only with the value:
--- the pair also carries the value's equation, and `i` reads the value as `withProgram`. The two
--- uses of `i` alone read it; the use under the data projection `i.val` is computed again, since
--- reading a projection at default transparency unfolds the marker (plan W105 (2b), W70). Once that
--- path keeps the marker, the program calls `programAdd` once.
+-- the pair also carries the value's equation, and `i` reads the value as `withProgram`. All three
+-- uses of `i` read it, also the one under the data projection `i.val`, where the marker is kept:
+-- the program calls `programAdd` once (plan W105 (2b), W70). Before 2026-12-16 reading the
+-- projection at default transparency unfolded the marker, and `i.val` computed the sum again.
 theorem hasProgramIn_letValue : HasProgramIn (fun x : ℕ × ℕ =>
       let i : Fin (x.1 + x.2 + 1) := Fin.last (x.1 + x.2)
       ((⟨i.val, by omega⟩ : Fin (x.1 + x.2 + 2)), i, i))
@@ -260,11 +523,11 @@ theorem hasProgramIn_letValue : HasProgramIn (fun x : ℕ × ℕ =>
   abstract_hole program using programLetValue
   fill_hole program in source_fun_prop
 
-run_meta expectCalls ``programLetValue ``programAdd 2
+run_meta expectCalls ``programLetValue ``programAdd 1
 
--- Records the same in a `map` callback: the callback reads `i` alone from its environment and
--- computes `i.val` again under the data projection, once per element. The program calls
--- `programAdd` once for the value and once in the callback.
+-- Guards the same in a `map` callback: the callback reads `i` and `i.val` from its environment. The
+-- program calls `programAdd` once, for the value. Before 2026-12-16 the callback computed `i.val`
+-- again, once per element.
 theorem hasProgramIn_letValueMap : HasProgramIn (fun x : ℕ × ℕ =>
       let i : Fin (x.1 + x.2 + 1) := Fin.last (x.1 + x.2)
       (List.range x.1).map fun _ => ((⟨i.val, by omega⟩ : Fin (x.1 + x.2 + 2)), i))
@@ -272,7 +535,7 @@ theorem hasProgramIn_letValueMap : HasProgramIn (fun x : ℕ × ℕ =>
   abstract_hole program using programLetValueMap
   fill_hole program in source_fun_prop
 
-run_meta expectCalls ``programLetValueMap ``programAdd 2
+run_meta expectCalls ``programLetValueMap ``programAdd 1
 
 -- Guards a `let` bound inside a callback whose body needs the value: the input of the outer
 -- function is the callback's environment with the value and its equation, and the element type
@@ -285,9 +548,11 @@ theorem hasProgramIn_letValueInMap : HasProgramIn (fun x : ℕ =>
   abstract_hole program using programLetValueInMap
   fill_hole program in source_fun_prop
 
--- Guards a marker that comes to the head only after the source is normalized: both values are
--- needed by the body, and `i.val`, with `i` the marked `Fin.last n`, reduces to the marker of `n`,
--- which is read, not computed again. Without that, the translation stops at `withProgram`.
+-- Guards two `let`s in a row, both values needed by the body: the sum is computed once, for `n`.
+-- `i.val` reads a stored value either way: now that of `i`, whose marker stays under the data
+-- projection (guarded by `hasProgramIn_letValue`); until 2026-12-16 that of `n`, `i.val` being
+-- reduced at default transparency to the marker of `n`, which came to the head only after
+-- normalization (that path is now guarded after `unselectedSum` below).
 theorem hasProgramIn_letValueTwo : HasProgramIn (fun x : ℕ × ℕ =>
       let n := x.1 + x.2
       let i : Fin (n + 1) := Fin.last n
@@ -326,6 +591,11 @@ def unselectedSum (x : ℕ × ℕ) : ℕ := x.1 + x.2
 -- it: `unselectedSum` has no implementation, and the program is that of `x.2 + x.1`.
 example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
   withProgram (unselectedSum x) (x.2 + x.1) (by rw [unselectedSum, Nat.add_comm])) _ _ _)
+
+-- Guards a marker that comes to the head only after the source is normalized, the projection of a
+-- constructor being reduced: without that, the translation reports `withProgram`.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
+  (withProgram (unselectedSum x) (x.2 + x.1) (by rw [unselectedSum, Nat.add_comm]), x.1).1) _ _ _)
 
 -- Guards that a stated growth is compared without the marker `withProgram`: left in the peak,
 -- the marker hides the value from `dominated`, which then fails.

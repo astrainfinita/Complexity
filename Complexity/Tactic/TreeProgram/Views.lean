@@ -28,7 +28,8 @@ constructors `nil` and `pair` (`Tree.caseView`). -/
 namespace Complexity
 
 attribute [source_view] Fin.val_castSucc Fin.val_castAdd Fin.val_natAdd Fin.val_succ Fin.val_last
-  Fin.val_zero FinVector.toList_push FinVector.toList_append FinVector.toList_map
+  Fin.val_zero Fin.val_one Fin.val_two FinVector.toList_push FinVector.toList_append
+  FinVector.toList_map
   encode_finVector_get_apply encode_finVector_finRange encode_finVector_map_castSucc
   encode_finVector_map_val Tree.encode_encode Tree.encode_pair Tree.encode_spine
 

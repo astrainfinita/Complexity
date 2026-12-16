@@ -222,11 +222,13 @@ syntax sourceEntries := " [" withoutPosition(Lean.Parser.Tactic.simpLemma,*,?) "
 
 /-- Compose source-function implementations and their growth.
 `[…]` lists what the translation may use beyond the selected implementations, before them: a
-definition is unfolded one level where it is called, a class method (`BEq.beq` or `(· == ·)`) to the
-field of the instance it is called with, a call matching the left side of a listed equation
-`∀ xs, lhs = rhs` (`←` for the other direction) is replaced by the right side, and a listed
-implementation is used as a local one; an entry that is not used is an error. Any other
-definition, the source function itself included, is unfolded only if it is reducible:
+definition is unfolded one level where it is called, also where a data projection reads a field of
+it (`[r]` for `r.finish`), a class method (`BEq.beq` or `(· == ·)`) to the field of the instance it
+is called with, a call matching the left side of a listed equation `∀ xs, lhs = rhs` (`←` for the
+other direction) is replaced by the right side, and a listed implementation is used as a local one;
+an entry that is not used is an error. A data projection such as `Recursion.finish` is not
+unfolded, listed or not. Any other definition, the source function itself included, is unfolded
+only if it is reducible:
 `source_fun_prop [f]` translates `f` from its definition. That some rules still unfold a definition
 at default transparency without the list (views, and definitions whose value is a constructor) is
 the present state (plan W70).
@@ -259,32 +261,85 @@ open Lean Meta in
 private def classMethodInfo? (name : Name) : MetaM (Option ProjectionFunctionInfo) :=
   return (← getProjectionFnInfo? name).filter (·.fromClass)
 
+open Lean Meta in
+/-- The position of the structure in a call of a data projection `fn` with `numArgs` arguments,
+such as that of `x` in `x.1` and of `r` in `r.finish y`. -/
+private def dataProjectionStructure? (fn : Lean.Expr) (numArgs : Nat) : MetaM (Option Nat) := do
+  let .const name _ := fn | return none
+  let some info ← getProjectionFnInfo? name | return none
+  return if !info.fromClass && info.numParams < numArgs then some info.numParams else none
+
+open Lean Meta in
+/-- The structure that a chain `e` of data projections reads from, innermost, with `e` as a
+function of it: `b` in `b.f`, which is `A.f b.toA` for `structure B extends A`, `someDef` in
+`someDef.2.1`, and `r` in `(r.foo y).bar`; `e` itself where it is not a call of a data projection.
+A class projection ends the chain. -/
+private partial def innermostStructure (e : Lean.Expr) :
+    MetaM (Lean.Expr × (Lean.Expr → Lean.Expr)) := do
+  let some i ← dataProjectionStructure? e.getAppFn e.getAppNumArgs | return (e, id)
+  let (s, rebuild) ← innermostStructure (e.getArg! i)
+  return (s, fun s => e.setArg i (rebuild s))
+
 open Lean Meta Mathlib.Meta.FunProp in
 /-- Unfold a call `d` of a definition the user lists for this request: the source function
 replacing the call. A definition is unfolded one level, a recursive one not at all. A class method
 is unfolded as `simp [BEq.beq]` does, at instance transparency, to the field of the instance it is
 called with, at every instance where this exposes a field; elsewhere the call is left to the other
-rules. -/
+rules. A data projection itself is not unfolded, listed or not: that gives the bare projection,
+which the normal form turns back into the call. Its structure, innermost in a chain of data
+projections (`innermostStructure`), is unfolded if it is a call of a listed definition, as
+`simp only [f]` does: its fields may be functions, which have no code, so that it cannot be
+computed first. -/
 private def unfoldListed? (session : Search.Session) (d : FunctionData) :
     MetaM (Option Lean.Expr) := do
-  let .const name _ := d.fn | return none
-  let some entry := session.definitions.find? name | return none
-  let e := Mor.mkAppN d.fn d.args
-  let some body ← if (← classMethodInfo? name).isSome then
-        withReducibleAndInstances (unfoldDefinition? e)
-      else if ← isRecursiveDefinition name then pure none
-      else unfoldDefinition? e
-    | return none
-  session.used.modify (·.insert entry)
+  -- The call `e` of `fn`.
+  let unfoldCall (fn e : Lean.Expr) : MetaM (Option Lean.Expr) := do
+    let .const name _ := fn | return none
+    let some entry := session.definitions.find? name | return none
+    let info ← getProjectionFnInfo? name
+    if info.any (!·.fromClass) then return none
+    let some body ← if info.isSome then withReducibleAndInstances (unfoldDefinition? e)
+        else if ← isRecursiveDefinition name then pure none
+        else unfoldDefinition? e
+      | return none
+    session.used.modify (·.insert entry)
+    return some body
+  if let some i ← dataProjectionStructure? d.fn d.args.size then
+    let (s, rebuild) ← innermostStructure d.args[i]!.expr
+    let some s ← unfoldCall s.getAppFn s | return none
+    let args := d.args.set! i { d.args[i]! with expr := rebuild s }
+    return some (← mkLambdaFVars #[d.mainVar] (Mor.mkAppN d.fn args))
+  let some body ← unfoldCall d.fn (Mor.mkAppN d.fn d.args) | return none
   return some (← mkLambdaFVars #[d.mainVar] body)
 
 open Lean Meta Mathlib.Meta.FunProp in
 /-- Unfold a call `d` of a definition the user does not list, as notation: only a reducible
 definition, since the cost of any other is that of its own selected implementation. The source
-function replacing the call. -/
+function replacing the call. A data projection is not unfolded, as in `unfoldListed?`. -/
 private def unfoldReducible? (d : FunctionData) : MetaM (Option Lean.Expr) := do
+  if (← dataProjectionStructure? d.fn d.args.size).isSome then return none
   let some body ← withReducible (unfoldDefinition? (Mor.mkAppN d.fn d.args)) | return none
   return some (← mkLambdaFVars #[d.mainVar] body)
+
+open Lean Meta Mathlib.Meta.FunProp in
+/-- The definition that a call `d` without a selected implementation is reported by
+(`selectionMessage`): the called definition, or for a data projection, which reads a field of its
+structure, where that structure does not depend on the input, the definition giving it, innermost
+in a chain of data projections (`innermostStructure`); then also the field read, the projection
+applied up to its structure. Such a structure is unfolded only if listed, as its fields may be
+functions, which have no code. A structure computed from the input is computed first, by the
+composition, and nothing is reported here: in `(r.foo x).bar` the request for `r.foo x` comes
+first, so that a selected implementation of `r.foo` is used. -/
+private def reportedDefinition? (d : FunctionData) :
+    MetaM (Option (Name × Option Lean.Expr)) := do
+  let .const name _ := d.fn | return none
+  let some i ← dataProjectionStructure? d.fn d.args.size |
+    return if (← getConstInfo name).isDefinition then some (name, none) else none
+  if d.args[i]!.expr.containsFVar d.mainVar.fvarId! then return none
+  let (s, _) ← innermostStructure d.args[i]!.expr
+  let .const structName _ := s.getAppFn | return none
+  unless (← getConstInfo structName).isDefinition do return none
+  return some (structName, some (Mor.mkAppN d.fn (d.args.take (i + 1))))
 
 open Lean Meta Mathlib.Meta.FunProp in
 /-- The first equation the user lists for this request whose left side matches the call `d`: the
@@ -776,12 +831,21 @@ an implementation selected at each fixed index does not apply, and the message s
 needed. The hint names what the user can list instead: the definition to unfold it, or for a
 class method the method, unfolded at every instance, or an equation for it; only an equation where
 the definition is `listed` already and did not unfold here, as a class method does not where its
-instance is a variable. -/
-private def selectionMessage (d : FunctionData) (name : Lean.Name) (listed : Bool) :
-    MetaM Lean.MessageData := do
+instance is a variable. Where `d` reads a field of a structure that `name` gives
+(`reportedDefinition?`), the message names the field `read?` instead, and the hint the definition
+`name` to unfold, or an equation for the field where `name` is recursive. -/
+private def selectionMessage (d : FunctionData) (name : Lean.Name) (listed : Bool)
+    (read? : Option Lean.Expr) : MetaM Lean.MessageData := do
+  let mut subject := m!"`{.ofConstName name}`"
   let mut atType := m!""
   let mut hint := m!"unfold it with `source_fun_prop [{.ofConstName name}]`"
-  if let some info ← classMethodInfo? name then
+  if let some read := read? then
+    subject := m!"`{toString (← ppExpr read)}`"
+    -- A recursive definition is not unfolded even when listed, so listing it here never helps.
+    hint := if ← isRecursiveDefinition name then
+        m!"list an equation for it in `source_fun_prop [...]`"
+      else m!"unfold `{.ofConstName name}` with `source_fun_prop [{.ofConstName name}]`"
+  else if let some info ← classMethodInfo? name then
     hint := m!"list `{.ofConstName name}` or an equation for it in `source_fun_prop [...]`"
     if h : info.numParams < d.args.size then
       let type ← instantiateMVars (← inferType d.args[info.numParams].expr)
@@ -792,7 +856,7 @@ private def selectionMessage (d : FunctionData) (name : Lean.Name) (listed : Boo
   let kind := if ← passesIndexedValue d then " with the index in its input: the type of its \
     argument depends on the input here, and an implementation at each fixed index does not apply"
     else ""
-  return m!"source translation: `{.ofConstName name}`{atType} needs a selected implementation\
+  return m!"source translation: {subject}{atType} needs a selected implementation\
     {kind} (register one with `[program]`, or {hint})"
 
 open Lean Meta Elab Tactic Mathlib.Meta.FunProp in
@@ -860,14 +924,16 @@ private partial def sourceSearch (session : Search.Session)
     unless body.isAppOfArity ``UniqueEncoding.encode 4 do return none
     let some name := body.appArg!.getAppFn.constName? | return none
     return if ← isRecursiveDefinition name then some name else none
-  -- Rules recursively use this driver, including callbacks; no preliminary scan is needed.
-  let data ← getFunctionData? f defaultUnfoldPred
+  -- Rules recursively use this driver, including callbacks; no preliminary scan is needed. A
+  -- projection is reduced only where its structure reduces to a constructor application without
+  -- unfolding a definition or an instance (`dataProjectionStructure?`).
+  let data ← withConfig (fun c => { c with proj := .yes }) <| getFunctionData? f defaultUnfoldPred
   let result ← match data with
     | .lam f => Search.lambdaRules search decl .pi (goal.setArg decl.funArgId f)
     | .letE f => Search.letRule search decl (goal.setArg decl.funArgId f) f
     | .data d => withLCtx d.lctx d.insts do
       let target := goal.setArg decl.funArgId (← d.toExpr)
-      -- The normal form may bring a marker to the head: `(Fin.last (withProgram …)).val` has one.
+      -- The normal form may bring a marker to the head: `(withProgram …, y).1` has one.
       if let some (request, h) := markedRequest? target then return ← computeMarked request h
       if d.isIdentityFun then return ← Search.lambdaRules search decl .id target
       if d.isConstantFun then
@@ -948,9 +1014,9 @@ private partial def sourceSearch (session : Search.Session)
         unless (← getMatcherInfo? name).isSome do
           if let some f ← unfoldReducible? d then
             return ← search (target.setArg decl.funArgId f)
-          if (← getConstInfo name).isDefinition then
+          if let some (name, read?) ← reportedDefinition? d then
             session.reject ancestors
-              (← selectionMessage d name (session.definitions.contains name))
+              (← selectionMessage d name (session.definitions.contains name) read?)
             return none
       if let .comp outer inner := decomposition then
         if let some r ← Search.lambdaRules search decl .comp target

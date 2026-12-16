@@ -189,9 +189,9 @@ def HasProgramIn {α : Type*} {β : α → Type*} [UniqueEncoding Tree α]
 writes the bound variable so, `y` being the variable and `x` its value; it may also be written by
 hand. Unfolded at implicit transparency, so that a term containing it type-checks as with `x`, but
 not at reducible or instance transparency, at which the translation normalizes a source and
-compares it with implementations, so that the marker stays there. Under a projection of data,
-which the translation reads at default transparency, it is unfolded and the value computed again
-(plan W105 (2b)). -/
+compares it with implementations, so that the marker stays there. It stays under a projection of
+data as well: the translation reduces a projection only where its structure reduces to a
+constructor application without unfolding a definition. -/
 @[implicit_reducible] def withProgram {α : Sort*} (x y : α) (_eq : x = y) : α := x
 
 namespace Internal

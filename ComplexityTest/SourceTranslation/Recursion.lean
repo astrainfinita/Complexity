@@ -106,16 +106,36 @@ def drainRecursion : TreeProgram.Source.Recursion drain where
   measure := List.length
   decreases := by intro xs h; cases xs <;> simp_all
 
+-- Guards that a definition listed for a request is unfolded where it is the structure of a data
+-- projection, as `simp only [drainRecursion]` does: its fields are functions, which have no code,
+-- so that the structure cannot be computed first and its field read. Before 2026-12-16 reading the
+-- projection at default transparency unfolded `drainRecursion` without the list.
 theorem hasProgramIn_drainFinish :
     HasProgramIn drainRecursion.finish hole(⊢ program) IsO(fun _ => 1) IsO(fun _ => 1) := by
   abstract_hole program using programDrainFinish
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [drainRecursion]
 
 theorem hasProgramIn_drainResume : HasProgramIn
     (fun x : drainRecursion.Return => drainRecursion.resume x.1 x.2) hole(⊢ program) IsO(fun _ => 1)
     IsO(fun _ => 1) := by
   abstract_hole program using programDrainResume
-  fill_hole program in source_fun_prop
+  fill_hole program in source_fun_prop [drainRecursion]
+
+-- Guards the report where that structure is not listed: it names the field read,
+-- `drainRecursion.finish`, which an implementation can be registered for, and `drainRecursion` as
+-- the definition to list; not the projection `Recursion.finish` alone.
+/-- error: source translation: `drainRecursion.finish` needs a selected implementation (register
+one with `[program]`, or unfold `drainRecursion` with `source_fun_prop [drainRecursion]`) -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO drainRecursion.finish _ _ _)
+
+-- Records that a data projection is not unfolded even when listed: unfolding `Recursion.finish`
+-- gives the bare projection, which the normal form turns back into the call, so that the entry is
+-- not used. If listing a projection is to unfold it, this example fails.
+/-- error: source translation: `Recursion.finish` is not used -/
+#guard_msgs in
+example := (by source_fun_prop [Recursion.finish, drainRecursion] :
+  HasProgramInO drainRecursion.finish _ _ _)
 
 -- Callback growths enter the structural cost directly. No coefficient is selected in induction.
 private theorem drain_cost_growth :
