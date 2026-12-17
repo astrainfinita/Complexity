@@ -686,4 +686,70 @@ example := (by source_fun_prop : HasProgramInO (fun xs : List Bool =>
 
 end Match
 
+section DependentIf
+
+/-! An `if h : c then a h else b h` is translated by `HasProgramInO.dite_prop` (plan W129): the
+branches are requests on the inputs where they are selected, `{x // c x}` and `{x // ¬c x}`, whose
+codes are those of the inputs, so the program is that of the `if` without a proof. -/
+
+-- Guards a branch that needs the proof, as in the update layer of the stack machine's run circuit:
+-- the neighbour's wire number exists only within the bound.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ =>
+  (FinVector.finRange (x + 2)).map fun p =>
+    if h : p.val + 1 < x + 2 then (⟨p.val + 1, h⟩ : Fin (x + 2)) else p) _ _ _)
+
+-- Guards that `dominated` settles a polynomial growth of the same source: it splits the growth's
+-- `if h` by its condition.
+example : HasProgramIn (fun x : ℕ =>
+    (FinVector.finRange (x + 2)).map fun p =>
+      if h : p.val + 1 < x + 2 then (⟨p.val + 1, h⟩ : Fin (x + 2)) else p)
+    hole(⊢ program) (IsPoly fun x => x) (IsPoly fun x => x) := by
+  fill_hole program in source_fun_prop
+
+-- Guards a result type depending on the input.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ =>
+  if h : 0 < x then some (⟨0, h⟩ : Fin x) else none) _ _ _)
+
+-- Guards branches that do not use the proof.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
+  if _h : x.1 < x.2 then x.1 + 1 else x.2) _ _ _)
+
+-- Guards a Boolean condition whose proof is used.
+example := (by source_fun_prop : HasProgramInO (fun x : Bool × ℕ =>
+  if h : x.1 = true then some (⟨x.1, h⟩ : {b : Bool // b = true}) else none) _ _ _)
+
+-- Guards a nested `if h`, whose inner condition is decided on the input of the outer else-branch.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ =>
+  (FinVector.finRange (x + 3)).map fun p =>
+    if h : p.val + 2 < x + 3 then (⟨p.val + 2, h⟩ : Fin (x + 3))
+    else if h' : p.val + 1 < x + 3 then ⟨p.val + 1, h'⟩ else p) _ _ _)
+
+-- Records a limit: a literal pattern on `ℕ` compiles to `if h : x.1 = 5`, which the search does not
+-- reach, as it unfolds a `match` only to find the value it eliminates. The `match` is then composed
+-- with its branches as closures, and the search throws while looking for their encoding. Written
+-- unfolded (below), the source is translated by `dite_prop` (plan W129); if the search unfolds such
+-- a `match`, this example passes.
+/-- error: failed to synthesize
+  UniqueEncoding Complexity.Tree (ℕ × (Unit → ℕ))
+
+Hint: Additional diagnostic information may be available using the `set_option diagnostics true`
+command. -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
+  match x.1 with | 5 => x.2 | _ => 0) _ _ _)
+
+-- Records the same limit where the branches do not use the input: the search ends without a
+-- reason.
+/-- error: source translation: no uniform implementation found -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ =>
+  match x with | 5 => 1 | _ => 0) _ _ _)
+
+-- Guards the `match` of the first record unfolded, its motive written out: the then-branch
+-- transports `x.2` along the proof of `x.1 = 5`.
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
+  dite (x.1 = 5) (fun h => Eq.ndrec_symm (motive := fun _ => ℕ) x.2 h) fun _ => 0) _ _ _)
+
+end DependentIf
+
 end ComplexityTest.SourceTranslation.Dependent

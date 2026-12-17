@@ -256,6 +256,18 @@ theorem ite {f' g' : α → ℕ} (hf : Dominated f g) (hh : Dominated f' g')
   · convert hh.comp (Subtype.val : {x // ¬p x} → α) using 1 <;>
       funext x <;> simp only [Function.comp_apply, ite_eq_right x.property]
 
+/-- Branch costs stated where the condition holds and where it fails, with one coefficient
+covering both. -/
+theorem dite {p : α → Prop} [DecidablePred p] {a b : {x // p x} → ℕ} {a' b' : {x // ¬p x} → ℕ}
+    (ha : Dominated a b) (ha' : Dominated a' b') :
+    Dominated (fun x => if h : p x then a ⟨x, h⟩ else a' ⟨x, h⟩)
+      (fun x => if h : p x then b ⟨x, h⟩ else b' ⟨x, h⟩) := by
+  apply of_cases p
+  · convert ha using 1 <;>
+      funext x <;> simp only [Function.comp_apply, dite_eq_left x.property]
+  · convert ha' using 1 <;>
+      funext x <;> simp only [Function.comp_apply, dite_eq_right x.property]
+
 end Dominated
 
 /-- Polynomial-size substitution uses the same coefficients at every internal input. -/

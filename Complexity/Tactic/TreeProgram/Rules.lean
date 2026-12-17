@@ -682,89 +682,97 @@ theorem _root_.List.hasProgramIn_append {γ : Type*} [UniqueEncoding Tree γ] :
     (Dominated.of_le_mul 42 fun p => by dsimp only; omega)
     (Dominated.of_le fun p => by rcases p; dsimp only; simp only [size_encode_prod]; omega)
 
-private theorem branch_spec {α β : Type*} [UniqueEncoding Tree α] [UniqueEncoding Tree β]
-    {p q : Value → Code Value} {f g : α → β} {b c : Bounds α}
-    (hf : Implements p f b) (hg : Implements q g c) :
-    BinarySpec (fun test v => Bool.Code.matchOn test (q v) (p v))
-      (fun (test : Bool) x => if test then f x else g x)
-      ⟨fun x => (if x.1 then b.time x.2 else c.time x.2) + 3,
-       fun x => max ⌜x.1⌝ₜ.size
-         (max ⌜x.2⌝ₜ.size (if x.1 then b.peak x.2 else c.peak x.2))⟩ := by
-  constructor
-  · intro test v n ht hv
-    have hn := (hf.1 v (n + 1) (hv.trans (Nat.le_succ _))).1
-    change n ≤ max ((p v).build (n + 1)).2.1
-      ((q v).build (n + 1)).2.1 ∧ n + 1 ≤ _
-    exact ⟨by omega, hn.trans (Nat.le_max_left _ _)⟩
-  · intro test v n s flag x ht hv he hx
-    have run {r : Value → Code Value} {h : α → β} {d : Bounds α} (hh : Implements r h d) :
-        (r v).Bounded (n + 1) s (d.time x) (max ⌜x⌝ₜ.size (d.peak x))
-          (fun w t => (w.eval t).size ≤ max ⌜x⌝ₜ.size (d.peak x) ∧
-            (Value.var n).eval (Function.update t n (w.eval t)) = ⌜h x⌝ₜ ∧
-            ∀ j < n, Function.update t n (w.eval t) j = s j) := by
-      apply (hh.2 v (n + 1) s x (hv.trans (Nat.le_succ _)) hx).mono
-        le_rfl (Nat.le_max_right _ _)
-      intro w t ⟨hw, hf⟩
-      exact ⟨hw ▸ hh.size_le x, by simp [hw], fun j hj => by
-        simpa [Nat.ne_of_lt hj] using hf j (hj.trans_le (Nat.le_succ _))⟩
-    apply (Code.Bounded.branch (time := if flag then b.time x else c.time x)
-      test.expression _ _ _ (by simp [he]) ?_ ?_).mono
-      (by simp; omega) le_rfl (fun _ _ h => h)
-    · intro h
-      have : flag = true := by simpa [he] using h
-      subst flag
-      exact (run hf).mono le_rfl (Nat.le_max_right _ _)
-        (fun _ _ ⟨hs, hq⟩ => ⟨hs.trans (Nat.le_max_right _ _), hq⟩)
-    · intro h
-      have : flag = false := by simpa [he] using h
-      subst flag
-      exact (run hg).mono le_rfl (Nat.le_max_right _ _)
-        (fun _ _ ⟨hs, hq⟩ => ⟨hs.trans (Nat.le_max_right _ _), hq⟩)
+/-- Bounds for evaluating a condition and its selected branch, the branch's bounds stated where the
+condition holds and where it fails. -/
+@[simps] def diteBounds {α : Type*} [UniqueEncoding Tree α] (c : α → Prop) [DecidablePred c]
+    (bc : Bounds α) (bt : Bounds {x // c x}) (bf : Bounds {x // ¬c x}) : Bounds α :=
+  ⟨fun x => bc.time x + (if h : c x then bt.time ⟨x, h⟩ else bf.time ⟨x, h⟩) + 3,
+    fun x => max ⌜x⌝ₜ.size
+      (max (bc.peak x) (if h : c x then bt.peak ⟨x, h⟩ else bf.peak ⟨x, h⟩))⟩
 
-/-- Bounds for evaluating a condition and its selected branch. -/
-@[simps] def iteBounds {α : Type*} [UniqueEncoding Tree α]
-    (c : α → Bool) (bc bt bf : Bounds α) : Bounds α :=
-  ⟨fun x => bc.time x + (if c x then bt.time x else bf.time x) + 3,
-    fun x => max ⌜x⌝ₜ.size (max (bc.peak x) (if c x then bt.peak x else bf.peak x))⟩
-
-theorem Implements.ite {α β : Type*} [UniqueEncoding Tree α] [UniqueEncoding Tree β]
-    {pc pt pf : Value → Code Value} {c : α → Bool} {f g : α → β}
-    {bc bt bf : Bounds α}
-    (hc : Implements pc c bc) (ht : Implements pt f bt) (hf : Implements pf g bf) :
+/-- Evaluate the condition once and run the selected branch on the same code: the input with the
+condition's proof has the code of the input, so each branch is implemented only where it is
+selected. -/
+theorem Implements.dite {α β : Type*} [UniqueEncoding Tree α] [UniqueEncoding Tree β]
+    {pc pt pf : Value → Code Value} {c : α → Prop} [DecidablePred c]
+    {f : {x // c x} → β} {g : {x // ¬c x} → β}
+    {bc : Bounds α} {bt : Bounds {x // c x}} {bf : Bounds {x // ¬c x}}
+    (hc : Implements pc (fun x => decide (c x)) bc) (ht : Implements pt f bt)
+    (hf : Implements pf g bf) :
     Implements (fun v => do
       let test ← pc v
       Bool.Code.matchOn test (pf v) (pt v))
-      (fun x => if c x then f x else g x) (iteBounds c bc bt bf) := by
-  apply (Implements.binary (branch_spec ht hf) hc Implements.id).mono
-  intro x
-  have hs := hc.size_le x
-  simp only [iteBounds, id_eq, Nat.zero_add, Nat.zero_max]
-  exact ⟨by omega, by omega⟩
+      (fun x => if h : c x then f ⟨x, h⟩ else g ⟨x, h⟩) (diteBounds c bc bt bf) := by
+  refine (hc.bind_input (r := fun test v => Bool.Code.matchOn test (pf v) (pt v))
+    (time := fun x => (if h : c x then bt.time ⟨x, h⟩ else bf.time ⟨x, h⟩) + 3)
+    (peak := fun x => max ⌜decide (c x)⌝ₜ.size
+      (max ⌜x⌝ₜ.size (if h : c x then bt.peak ⟨x, h⟩ else bf.peak ⟨x, h⟩))) ?_ ?_).mono ?_
+  · intro test v n _ hv
+    have hn := (ht.1 v (n + 1) (hv.trans (Nat.le_succ _))).1
+    change n ≤ max ((pt v).build (n + 1)).2.1
+      ((pf v).build (n + 1)).2.1 ∧ n + 1 ≤ _
+    exact ⟨by omega, hn.trans (Nat.le_max_left _ _)⟩
+  · intro test v n s x _ hv he hx
+    have run {p : α → Prop} {r : Value → Code Value} {h : {x // p x} → β}
+        {d : Bounds {x // p x}} (hh : Implements r h d) (hp : p x) :
+        (r v).Bounded (n + 1) s (d.time ⟨x, hp⟩) (max ⌜x⌝ₜ.size (d.peak ⟨x, hp⟩))
+          (fun w t => (w.eval t).size ≤ max ⌜x⌝ₜ.size (d.peak ⟨x, hp⟩) ∧
+            (Value.var n).eval (Function.update t n (w.eval t)) = ⌜h ⟨x, hp⟩⌝ₜ ∧
+            ∀ j < n, Function.update t n (w.eval t) j = s j) := by
+      apply (hh.2 v (n + 1) s ⟨x, hp⟩ (hv.trans (Nat.le_succ _)) hx).mono
+        le_rfl (Nat.le_max_right _ _)
+      intro w t ⟨hw, hf⟩
+      exact ⟨hw ▸ hh.size_le _, by simp [hw], fun j hj => by
+        simpa [Nat.ne_of_lt hj] using hf j (hj.trans_le (Nat.le_succ _))⟩
+    apply (Code.Bounded.branch
+      (time := if h : c x then bt.time ⟨x, h⟩ else bf.time ⟨x, h⟩)
+      test.expression _ _ _ (by simp [he]) ?_ ?_).mono
+      (by simp; omega) le_rfl (fun _ _ h => h)
+    · intro h
+      have hcx : c x := by simpa [he] using h
+      simp only [hcx, ↓reduceDIte, decide_true]
+      exact (run ht hcx).mono le_rfl (Nat.le_max_right _ _)
+        (fun _ _ ⟨hs, hq⟩ => ⟨hs.trans (Nat.le_max_right _ _), hq⟩)
+    · intro h
+      have hcx : ¬c x := by simpa [he] using h
+      simp only [hcx, ↓reduceDIte, decide_false]
+      exact (run hf hcx).mono le_rfl (Nat.le_max_right _ _)
+        (fun _ _ ⟨hs, hq⟩ => ⟨hs.trans (Nat.le_max_right _ _), hq⟩)
+  · intro x
+    have hs := hc.size_le x
+    simp only [diteBounds]
+    exact ⟨by omega, by omega⟩
 
 section Branch
 
 variable {α : Type*} {β : α → Type*} [UniqueEncoding Tree α] [∀ x, UniqueEncoding Tree (β x)]
   {f g : (x : α) → β x} {qc qt qf : Value → Code Value} {tc pc tf pf tg pg : α → ℕ}
 
-/-- Evaluate the condition once and only the selected branch; coefficients cover both branches. -/
-theorem Internal.HasProgramInO.ite {c : α → Bool} (hc : HasProgramInO c qc tc pc)
-    (ht : HasProgramInO f qt tf pf) (hf : HasProgramInO g qf tg pg) :
-    HasProgramInO (fun x => if c x then f x else g x)
+/-- Evaluate the condition once and only the selected branch; coefficients cover both branches.
+Each branch is stated on the inputs where it is selected, which have the codes of the inputs. -/
+theorem Internal.HasProgramInO.dite_prop {c : α → Prop} [DecidablePred c]
+    {f : (x : α) → c x → β x} {g : (x : α) → ¬c x → β x}
+    {tf pf : {x // c x} → ℕ} {tg pg : {x // ¬c x} → ℕ}
+    (hc : HasProgramInO (fun x => decide (c x)) qc tc pc)
+    (ht : HasProgramInO (fun y : {x // c x} => f y.1 y.2) qt tf pf)
+    (hf : HasProgramInO (fun y : {x // ¬c x} => g y.1 y.2) qf tg pg) :
+    HasProgramInO (fun x => if h : c x then f x h else g x h)
       (fun v => do let test ← qc v; Bool.Code.matchOn test (qf v) (qt v))
-      (fun x => tc x + (if c x then tf x else tg x) + 1)
-      (fun x => max ⌜x⌝ₜ.size (max (pc x) (if c x then pf x else pg x))) := by
+      (fun x => tc x + (if h : c x then tf ⟨x, h⟩ else tg ⟨x, h⟩) + 1)
+      (fun x => max ⌜x⌝ₜ.size (max (pc x) (if h : c x then pf ⟨x, h⟩ else pg ⟨x, h⟩))) := by
   obtain ⟨bc, hbc, hct, hcp⟩ := hc.sound
   obtain ⟨bt, hbt, htt, htp⟩ := ht.sound
   obtain ⟨bf, hbf, hft, hfp⟩ := hf.sound
   -- The branches are selected on their codes, whose type does not depend on the input.
-  have h := hbc.ite
+  have h := hbc.dite
     (hbt.of_encode fun _ => Tree.encode_self _) (hbf.of_encode fun _ => Tree.encode_self _)
-  exact ⟨_, h.of_encode fun x => by cases c x <;> simp only [Tree.encode_self, Bool.false_eq_true,
-      ite_true, ite_false],
-    (hct.add (htt.ite hft (fun x => c x = true))).add (Dominated.const 3),
-    (Dominated.refl _).max (hcp.max (htp.ite hfp (fun x => c x = true)))⟩
+  exact ⟨_, h.of_encode fun x => by
+      by_cases hx : c x <;> simp only [hx, ↓reduceDIte, Tree.encode_self],
+    (hct.add (htt.dite hft)).add (Dominated.const 3),
+    (Dominated.refl _).max (hcp.max (htp.dite hfp))⟩
 
-/-- Ordinary decidable conditions share the Boolean branch program. -/
+/-- Branches that do not use the condition's proof: `dite_prop` with the branches restricted to
+the inputs where they are selected. -/
 theorem Internal.HasProgramInO.ite_prop {c : α → Prop} [DecidablePred c]
     (hc : HasProgramInO (fun x => decide (c x)) qc tc pc)
     (ht : HasProgramInO f qt tf pf) (hf : HasProgramInO g qf tg pg) :
@@ -772,12 +780,24 @@ theorem Internal.HasProgramInO.ite_prop {c : α → Prop} [DecidablePred c]
       (fun v => do let test ← qc v; Bool.Code.matchOn test (qf v) (qt v))
       (fun x => tc x + (if c x then tf x else tg x) + 1)
       (fun x => max ⌜x⌝ₜ.size (max (pc x) (if c x then pf x else pg x))) :=
-  ((hc.ite ht hf).congr (by funext x; simp)).mono
-    (Dominated.of_le fun x => by simp) (Dominated.of_le fun x => by simp)
+  ((hc.dite_prop (f := fun x _ => f x) (g := fun x _ => g x)
+    (ht.map_input Subtype.val fun _ => rfl) (hf.map_input Subtype.val fun _ => rfl)).congr
+    (funext fun _ => dite_eq_ite)).mono
+    (Dominated.of_le fun _ => by simp only [dite_eq_ite, le_refl])
+    (Dominated.of_le fun _ => by simp only [dite_eq_ite, le_refl])
+
+/-- A Boolean condition: `ite_prop` for the proposition that it is `true`. -/
+theorem Internal.HasProgramInO.ite {c : α → Bool} (hc : HasProgramInO c qc tc pc)
+    (ht : HasProgramInO f qt tf pf) (hf : HasProgramInO g qf tg pg) :
+    HasProgramInO (fun x => if c x then f x else g x)
+      (fun v => do let test ← qc v; Bool.Code.matchOn test (qf v) (qt v))
+      (fun x => tc x + (if c x then tf x else tg x) + 1)
+      (fun x => max ⌜x⌝ₜ.size (max (pc x) (if c x then pf x else pg x))) :=
+  (hc.congr (funext fun _ => Bool.decide_eq_true.symm)).ite_prop ht hf
 
 end Branch
 
-attribute [fun_prop] HasProgramInO.ite_prop
+attribute [fun_prop] HasProgramInO.ite_prop HasProgramInO.dite_prop
 
 /-- Captured source values travel with the accumulator in one fixed program. -/
 theorem Internal.HasProgramInO.foldl_with {ρ α β : Type*}
