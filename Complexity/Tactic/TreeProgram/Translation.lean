@@ -395,11 +395,12 @@ def finishProgram (goal : MVarId) (result : Lean.Expr) : MetaM (List MVarId) :=
   unless target.isAppOfArity ``HasProgramInO 8 && actual.isAppOfArity ``HasProgramInO 8 do
     throwError "source translation: expected a HasProgramInO goal, got {target} and {actual}"
   -- A named placeholder takes the produced program or growth, like an anonymous one; a hole is
-  -- left to `fill_hole`.
+  -- left to `fill_hole`, and takes only a program over the variables it lists.
   let placeholder? (e : Lean.Expr) : MetaM (Option MVarId) := do
     let .mvar id := e | return none
     return if (← id.isAssigned) || (← id.isReadOnly) then none else some id
-  if let some id ← placeholder? target.getAppArgs[5]! then id.assign actual.getAppArgs[5]!
+  if let some id ← placeholder? target.getAppArgs[5]! then
+    discard <| id.checkedAssign actual.getAppArgs[5]!
   let mut obligations := []
   let mut comparisons := #[]
   for i in [6, 7], tag in [`time, `peak] do
@@ -426,6 +427,12 @@ def finishProgram (goal : MVarId) (result : Lean.Expr) : MetaM (List MVarId) :=
     if let .mvar hole := (target.getArg! 5).getAppFn then
       if (Hole.infoExt.getState (← getEnv)).contains hole && !(← hole.isAssigned) then
         let name := (← hole.getDecl).userName.eraseMacroScopes
+        let others := (collectFVars {} (← instantiateMVars (actual.getArg! 5))).fvarIds.filter
+          fun v => !(target.getArg! 5).getAppArgs.any (·.containsFVar v)
+        unless (← hole.isReadOnly) || others.isEmpty do
+          throwError "source translation: the program depends on \
+            {.andList (others.toList.map (m!"`{Expr.fvar ·}`"))}, which the hole `{name}` does \
+            not list"
         throwError "source translation: the program is the hole `{name}`; write \
           `fill_hole {name} in` before the tactic"
     throwError "source translation: the implementation does not match the requested source"
@@ -748,8 +755,11 @@ private def instantiateFact (fact : Name) (at? : Option (Lean.Expr × Lean.Expr)
 open Lean Meta Mathlib.Meta.FunProp in
 /-- A fact in simple form without premises, one program at every type, applied in `body` to
 arguments whose types depend on the input `x`: the tuple of the arguments, its view of codes and
-their equation, and the fact at codes and at the arguments. -/
-private def codesInstance (x body : Lean.Expr) (fact : FunctionTheorem) :
+their equation, and the fact at codes and at the arguments. One whose program depends on its
+parameters, such as a number, is rejected by `reject`; one needing an instance that the codes do not
+have, such as `FinEnum Tree`, is passed over, the call's diagnostic naming the index. -/
+private def codesInstance (reject : MessageData → MetaM Unit) (x body : Lean.Expr)
+    (fact : FunctionTheorem) :
     MetaM (Option (Lean.Expr × Lean.Expr × Lean.Expr × Lean.Expr × Lean.Expr)) := do
   let .decl name := fact.thmOrigin | return none
   unless fact.form == .uncurried && body.getAppNumArgs == fact.appliedArgs do return none
@@ -766,14 +776,24 @@ private def codesInstance (x body : Lean.Expr) (fact : FunctionTheorem) :
       return some (← mkLambdaFVars #[z] v, ← mkLambdaFVars #[z] h) | return none
   let some atType ← observing? (instantiateFact name (some (argument, body))) | return none
   let some atCodes ← observing? (instantiateFact name none) | return none
+  let program (h : Lean.Expr) := return (← instantiateMVars (← inferType h)).getArg! 5
+  -- Compared as `mkAppM` compares the arguments of `comp_codes`.
+  unless ← withNewMCtxDepth <| withAtLeastTransparency .default <|
+      isDefEq (← program atCodes) (← program atType) do
+    reject m!"source translation: `{body.getAppFn}` needs a selected implementation with one \
+      program at every type: the type of its argument depends on the input here, and the program \
+      of the one selected depends on its parameters (register one with them in its input with \
+      `[program]`)"
+    return none
   return some (argument, view, equation, atCodes, atType)
 
 open Lean Meta Mathlib.Meta.FunProp in
 /-- A function with one program at every type applied to arguments whose types depend on the
 input: the tuple of the arguments is computed and the program runs on its code
 (`HasProgramInO.comp_codes`). The growth is stated on the arguments, not on their codes. -/
-private def codesComposition (search : Lean.Expr → FunPropM (Option Result))
-    (goal : Lean.Expr) : FunPropM (Option Result) := do
+private def codesComposition (reject : MessageData → MetaM Unit)
+    (search : Lean.Expr → FunPropM (Option Result)) (goal : Lean.Expr) :
+    FunPropM (Option Result) := do
   let some (argument, view, equation, atCodes, atTypes, viewed) ←
       lambdaTelescope (← etaExpand (goal.getArg! 4)) fun xs body => do
         let #[x] := xs | return none
@@ -782,7 +802,7 @@ private def codesComposition (search : Lean.Expr → FunPropM (Option Result))
         if Search.isProjectionOf (← getEnv) x body then return none
         let some name := body.getAppFn.constName? | return none
         for fact in ← getTheoremsForFunction name ``HasProgramInO do
-          let some (argument, view, equation, atCodes, atType) ← codesInstance x body fact |
+          let some (argument, view, equation, atCodes, atType) ← codesInstance reject x body fact |
             continue
           return some (← mkLambdaFVars xs argument, ← mkLambdaFVars xs view,
             ← mkLambdaFVars xs equation, atCodes, ← mkLambdaFVars xs atType,
@@ -917,10 +937,11 @@ private partial def sourceSearch (session : Search.Session)
     let some r ← search request | return none
     return some ⟨← mkAppM ``HasProgramInO.withProgram #[h, r.proof]⟩
   if let some (request, h) := markedRequest? goal then return ← finish (← computeMarked request h)
-  -- A field of a field of the input is a subtree of its code; a closed value is a constant.
+  -- A field of a field of the input is a subtree of its code; a closed value, or one over the
+  -- request's parameters, is a constant.
   if goal.isAppOfArity ``HasProgramInO 8 then
     if let some r ← Search.attempt (fieldRule goal) then return ← finish (some r)
-    if let some r ← Search.attempt (closedRule goal) then return ← finish (some r)
+    if let some r ← Search.attempt (closedRule session goal) then return ← finish (some r)
   -- Encoding an unsupported source call is not an instruction to translate its encoder.
   let encodedCall ← lambdaTelescope f fun _ body => do
     unless body.isAppOfArity ``UniqueEncoding.encode 4 do return none
@@ -965,7 +986,8 @@ private partial def sourceSearch (session : Search.Session)
       -- A constructor of values at hand, such as a pair, is assembled from subtrees of the input's
       -- code; a constructor has no implementation to select.
       if info?.any (·.isCtor) then
-        if let some r ← Search.attempt (assembleRule goal (target.getArg! decl.funArgId)) then
+        if let some r ← Search.attempt
+            (assembleRule session goal (target.getArg! decl.funArgId)) then
           return some r
       if let some r ← Search.functionRules search decl target d candidates then return some r
       -- A `match` on a part of the input is eliminated by its type's elimination rule. One on a
@@ -984,7 +1006,9 @@ private partial def sourceSearch (session : Search.Session)
       -- A function with one program at every type, at an argument whose type depends on the input.
       if let .const name _ := d.fn then
         unless (← getTheoremsForFunction name ``HasProgramInO).isEmpty do
-          if let some r ← Search.attempt (codesComposition search target) then return some r
+          if let some r ← Search.attempt
+              (codesComposition (session.reject ancestors) search target) then
+            return some r
       -- A value with a view is computed through it.
       if let some r ← Search.attempt (viewRule search target) then return some r
       if let some name := encodedCall then
@@ -995,7 +1019,8 @@ private partial def sourceSearch (session : Search.Session)
       -- reducible definition.
       if info?.any fun info => info.isCtor || info.isDefinition then
         if info?.any (·.isDefinition) then
-          if let some r ← Search.attempt (assembleRule goal (target.getArg! decl.funArgId)) then
+          if let some r ← Search.attempt
+              (assembleRule session goal (target.getArg! decl.funArgId)) then
             return some r
         if let some r ← Search.attempt (constructorRule search target) then return some r
       -- An encoder describes representation; unfolding it does not select an algorithm.

@@ -71,12 +71,17 @@ structure Session where
   equations : DiscrTree (Expr × List Name × Nat)
   /-- The positions of the listed entries applied so far. -/
   used : IO.Ref (Std.HashSet Nat)
+  /-- The local variables of the context the request starts in: the theorem's parameters and the
+  `have`s before the call. A value mentioning no others is the same at every input; the variables
+  the search introduces (an input, a branch's fields, a hoisted `let`) are not among them. -/
+  parameters : FVarIdSet
 
-/-- Start one translation request with what the user lists for it. -/
+/-- Start one translation request in the current local context with what the user lists for it. -/
 def Session.create (definitions : NameMap Nat) (equations : DiscrTree (Expr × List Name × Nat)) :
     MetaM Session :=
   return ⟨← IO.mkRef 0, ← IO.mkRef none, source.maxSteps.get (← getOptions), ← IO.mkRef {},
-    definitions, equations, ← IO.mkRef {}⟩
+    definitions, equations, ← IO.mkRef {},
+    (← getLCtx).foldl (fun vars decl => vars.insert decl.fvarId) {}⟩
 
 /-- Charge a source subgoal. This failure must not be treated as a rejected candidate. -/
 def Session.step (session : Session) : MetaM Unit := do

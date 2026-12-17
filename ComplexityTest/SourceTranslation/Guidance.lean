@@ -444,12 +444,8 @@ example := (by source_fun_prop : HasProgramInO (fun x : Fin 3 × Fin 3 => x.1 + 
 #guard_msgs (substring := true) in
 example (f : ℕ → ℕ) := (by source_fun_prop : HasProgramInO (fun n : ℕ => f n) _ _ _)
 
--- Records a limit (plan W88): a free variable used as a constant has no implementation, though its
--- program only writes its code (`HasProgramInO.const`); the translation asks for a local one. If
--- this starts to succeed, the local function `c : Unit → γ` in `TreeMachine.fp_option_elim` is no
--- longer needed.
-/-- error: source translation: `b` needs an implementation (a `HasProgramIn` hypothesis) -/
-#guard_msgs (substring := true) in
+-- Guards that a parameter used as a constant needs no implementation (plan W88);
+-- `TreeMachine.fp_option_elim` passes its default so.
 example {γ : Type*} [UniqueEncoding Tree γ] (b : γ) :=
   (by source_fun_prop : HasProgramInO (fun _ : Bool => b) _ _ _)
 
@@ -624,5 +620,121 @@ example : listByCode Bool = [false, true] := by decide_cbv
 example : listByCode Bool = [false, true] := by decide
 
 end FiniteFunction
+
+/-! A value over the request's parameters, the theorem's parameters and the `have`s before the
+call, that holds data is written as its code, as a closed value is: its program depends on the
+parameters (plan W88, W131). One mentioning only types, instances of encoding classes and proofs is
+not, its program being the same at every type. -/
+
+namespace ParameterValue
+
+open TreeProgram
+
+-- Guards that the count of a type given by an instance of a class with data, `FinEnum Q`, needs
+-- no implementation, and that inside a constructor it is one constant of the assembly: the
+-- program is stated, since pairing it with the input instead gives another program.
+example {Q : Type} [FinEnum Q] :=
+  (by source_fun_prop : HasProgramInO (fun _ : ℕ => FinEnum.card Q) _ _ _)
+
+example {Q : Type} [FinEnum Q] := (by source_fun_prop :
+  HasProgramInO (fun x : ℕ => (FinEnum.card Q, x))
+    (fun v => Code.eval (Assembly.expr v.expression ((Assembly.const ⌜FinEnum.card Q⌝ₜ).pair
+      (.read [])))) _ _)
+
+-- Guards the values of a function parameter at closed arguments, here at the four pairs of
+-- Booleans, each written as a constant (plan W120, the example of 2026-12-15).
+example {β : Type} [UniqueEncoding Tree β] (f : Bool → Bool → β) := (by source_fun_prop :
+  HasProgramInO (fun x : Bool × Bool =>
+    match x.1, x.2 with
+    | false, false => f false false
+    | false, true => f false true
+    | true, false => f true false
+    | true, true => f true true) _ (fun _ => 1) (fun _ => 1))
+
+-- Guards that a closed call of a parameter with a local implementation is a constant too, not
+-- computed by that implementation; before 2026-12-17 it was (plan W88).
+example (f : ℕ → ℕ) {pf : Value → Code Value}
+    (_hf : HasProgramIn f pf IsO(fun n => ⌜n⌝ₜ.size) IsO(fun n => ⌜n⌝ₜ.size)) :=
+  (by source_fun_prop : HasProgramInO (fun _ : ℕ => f 3) (fun _ => Code.eval (.ofTree ⌜f 3⌝ₜ)) _ _)
+
+-- Guards that a program depending on a parameter is not taken by a hole that does not list it.
+/-- error: source translation: the program depends on `k`, which the hole `program` does not list -/
+#guard_msgs in
+example (k : ℕ) : HasProgramInO (fun l : List Bool => (k, l)) hole(⊢ program) (fun _ => 1)
+    (fun l => ⌜l⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
+
+/-- Pairs a list with lists mentioning only its type. -/
+def withNils {α : Type} (l : List α) : List (List α) × List α := ([ [] ], l)
+
+/-- Pairs a list with a number. -/
+def withNumber (k : ℕ) {α : Type} (l : List α) : ℕ × List α := (k, l)
+
+/-- The count of the entries' type. -/
+def cardOf {α : Type} [FinEnum α] (_ : List α) : ℕ := FinEnum.card α
+
+-- Guards that a value mentioning only types is not written as a constant: its program is the same
+-- at every type, which a hole without context takes.
+theorem hasProgramIn_withNils {α : Type} [UniqueEncoding Tree α] :
+    HasProgramIn (withNils : List α → _) hole(⊢ program) IsO(fun _ => 1)
+      IsO(fun l => ⌜l⌝ₜ.size) := by
+  abstract_hole program using programWithNils
+  fill_hole program in source_fun_prop [withNils]
+
+-- The programs of these two depend on their parameters: the number, and the instance.
+theorem hasProgramIn_withNumber (k : ℕ) {α : Type} [UniqueEncoding Tree α] :
+    HasProgramIn (withNumber k : List α → _) hole(k ⊢ program) IsO(fun _ => 1)
+      IsO(fun l => ⌜l⌝ₜ.size) := by
+  abstract_hole program using programWithNumber
+  fill_hole program in source_fun_prop [withNumber]
+
+theorem hasProgramIn_cardOf {α : Type} [inst : FinEnum α] [UniqueEncoding Tree α] :
+    HasProgramIn (cardOf : List α → ℕ) hole(α, inst ⊢ program) IsO(fun _ => 1)
+      IsO(fun _ => 1) := by
+  abstract_hole program using programCardOf
+  fill_hole program in source_fun_prop [cardOf]
+
+section
+attribute [local program] hasProgramIn_withNils hasProgramIn_withNumber hasProgramIn_cardOf
+
+-- Guards that the implementations are used at a fixed type, and that of `withNils`, one program
+-- at every type, also where the type depends on the input (`HasProgramInO.comp_codes`).
+example (k : ℕ) := (by source_fun_prop :
+  HasProgramInO (fun l : List (Fin 3) => (withNils l, withNumber k l, cardOf l)) _ _ _)
+
+example := (by source_fun_prop :
+  HasProgramInO (fun x : Σ n, List (Fin n) => withNils x.2) _ _ _)
+
+-- Guards the error where the program depends on a number passed where the type depends on the
+-- input: an implementation with one program at every type is needed, here one taking the number
+-- in its input.
+/--
+error: source translation: `withNumber` needs a selected implementation with one program at every type: the type of its argument depends on the input here, and the program of the one selected depends on its parameters (register one with them in its input with `[program]`)
+-/
+#guard_msgs in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : Σ n, List (Fin n) => withNumber x.1 x.2) _ _ _)
+
+-- Records a limit: the same error where the number is the same at every input. The program at `5`
+-- is one at every type, but the composition at codes does not take the implementation's
+-- parameters. If this starts to succeed, such an implementation is used at a fixed number.
+/--
+error: source translation: `withNumber` needs a selected implementation with one program at every type
+-/
+#guard_msgs (substring := true) in
+example := (by source_fun_prop :
+  HasProgramInO (fun x : Σ n, List (Fin n) => withNumber 5 x.2) _ _ _)
+
+-- Guards the error where the program depends on an instance of a class with data that varies with
+-- the input, `FinEnum (Fin x.1)`: an implementation at each fixed index does not apply (plan W131).
+/--
+error: source translation: `cardOf` needs a selected implementation with the index in its input: the type of its argument depends on the input here, and an implementation at each fixed index does not apply (register one with `[program]`, or unfold it with `source_fun_prop [cardOf]`)
+-/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : Σ n, List (Fin n) => cardOf x.2) _ _ _)
+
+end
+
+end ParameterValue
 
 end ComplexityTest.SourceTranslation.Guidance

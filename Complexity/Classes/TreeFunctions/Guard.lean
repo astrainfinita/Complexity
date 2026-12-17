@@ -18,8 +18,8 @@ which holds only at codes of `W`.
 The abstract members of `FP .sizeCostTree` are decompiled into tree programs
 (`exists_hasProgramIn_of_mem_fp`) and composed by the source translation (`model_fun_prop`). The
 retyping of a guarded input from `α × Tree` to `α × W` reads the codes of the guard's outputs at
-another type, by decoding them (`Part.get`); this retyping, the two workarounds in
-`fp_option_elim` and the names are the current state, not decisions.
+another type, by decoding them (`Part.get`); this retyping, the workaround in `fp_option_elim`
+and the names are the current state, not decisions.
 -/
 
 @[expose] public section
@@ -34,15 +34,10 @@ variable {α β γ : Type*} [UniqueEncoding Tree α] [UniqueEncoding Tree β] [U
 theorem fp_option_elim {f : β → γ} (hf : f ∈ FP .sizeCostTree) (b : γ) :
     (fun o : Option β ↦ o.elim b f) ∈ FP .sizeCostTree := by
   obtain ⟨pf, hpf⟩ := exists_hasProgramIn_of_mem_fp hf
-  -- The translation takes no free constant, so the default `b` is passed to it as a local function
-  -- `c : Unit → γ` with the program writing `⌜b⌝ₜ` (W88); the growths are proved by hand, since
-  -- `dominated` compares them only pointwise in the branches of the `match` (W2). Both are the
-  -- current workarounds, not decisions.
-  obtain ⟨c, hc, hpc⟩ : ∃ c : Unit → γ, c = (fun _ => b) ∧
-      HasProgramIn c (fun _ => Code.eval (.ofTree ⌜b⌝ₜ)) IsO(fun _ => 1) IsO(fun _ => 1) :=
-    ⟨_, rfl, (Internal.HasProgramInO.const b).toHasProgramIn⟩
-  have h (o : Option β) : o.elim b f = match o with | none => c () | some z => f z := by
-    cases o <;> simp [hc]
+  -- The growths are proved by hand, since `dominated` compares them only pointwise in the branches
+  -- of the `match` (W2); the current workaround, not a decision.
+  have h (o : Option β) : o.elim b f = match o with | none => b | some z => f z := by
+    cases o <;> rfl
   model_fun_prop (disch := skip) [h]
   case time =>
     obtain ⟨T, hT, hTp, hle⟩ := hpf.time_spec.exists_monotone

@@ -132,4 +132,22 @@ theorem layersStored_fp : layersStored ∈ FP .tree := by
   model_fun_prop (disch := dominated [unrollScale, Circuit.outputs_le_size_encode,
     Circuit.size_le_size_encode, length_le_codeSize]) [layersStored]
 
+/-- A closed circuit made from parameters of the statement. -/
+def core {Q : Type} [Inhabited Q] (f : Q → Bool) : Circuit .booleanAlgebra 2 1 :=
+  .gate (if f default then FirstOrder.BooleanAlgebra.supFunc
+    else FirstOrder.BooleanAlgebra.infFunc) ![0, 1] (.outputs ![2])
+
+-- Guards that a circuit given by a parameter, or by a definition without an implementation
+-- applied to parameters, is one constant (plan W88): paired with the input, relabelled at the top
+-- and in a callback, whose input is not the request's.
+example (c : Circuit .booleanAlgebra 2 1) :=
+  (by source_fun_prop : HasProgramInO (fun x : ℕ => (c, x)) _ _ _)
+
+example {Q : Type} [Inhabited Q] (f : Q → Bool) := (by source_fun_prop : HasProgramInO
+  (fun x : ℕ => (core f).relabel ((FinVector.finRange 2).map (Fin.castAdd x)).get) _ _ _)
+
+example {Q : Type} [Inhabited Q] (f : Q → Bool) := (by source_fun_prop : HasProgramInO
+  (fun x : ℕ => (FinVector.finRange x).map fun j =>
+    (core f).relabel ((FinVector.finRange 2).map fun _ => Fin.castSucc j).get) _ _ _)
+
 end ComplexityTest.SourceTranslation.CircuitComposition

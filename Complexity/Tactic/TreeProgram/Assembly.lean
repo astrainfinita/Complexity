@@ -359,29 +359,51 @@ def fieldRule (goal : Lean.Expr) : MetaM (Option Result) := do
     return some ⟨← mkAppOptM ``HasProgramInO.subtree
       #[α, β, instα, instβ, f, toExpr path, ← mkLambdaFVars #[x] h]⟩
 
+open Lean Meta in
+/-- Whether a local variable is data: neither a type, a proof nor an instance of an encoding
+class. An instance of another class, such as `FinEnum Q`, is data. -/
+private def isData (v : FVarId) : MetaM Bool := do
+  let type ← instantiateMVars (← v.getType)
+  if (← isProp type) || (← isTypeFormerType type) then return false
+  let some name ← isClass? type | return true
+  return name != ``UniqueEncoding && name != ``Encoding
+
+open Lean Meta in
+/-- Whether a value mentioning the local variables `vars` is a value over the request's parameters
+(`Search.Session.parameters`) that holds data, written as a constant: all of `vars` are parameters,
+and one of them is data (`isData`). -/
+private def overParameters (session : Search.Session) (vars : Array FVarId) : MetaM Bool := do
+  unless vars.all session.parameters.contains do return false
+  vars.anyM isData
+
 open Lean Meta Mathlib.Meta.FunProp in
-/-- A closed value is written as its code (`HasProgramInO.const`), without computing it. A
-constructor whose code is the empty tree is computed by no step, like `()`, also when it mentions
-types and instances, such as `([] : List α)`; only its code's root is reduced. -/
-def closedRule (goal : Lean.Expr) : MetaM (Option Result) := do
+/-- A closed value is written as its code (`HasProgramInO.const`), without computing it, and so is a
+value over the request's parameters that holds data (`overParameters`), such as `c.length` for a
+parameter `c`, whose program then depends on the parameters. A constructor whose code is the empty
+tree is computed by no step, like `()`, also when it mentions parameters, types and instances, such
+as `([] : List α)`; only its code's root is reduced. Any other value mentioning types, instances of
+encoding classes or proofs is left to the other rules, which give it a program that is the same at
+every type. -/
+def closedRule (session : Search.Session) (goal : Lean.Expr) : MetaM (Option Result) := do
   let #[α, β, instα, instβ, f, _, _, _] := goal.getAppArgs | return none
   atInput f fun x body => do
     let body := body.headBeta
     if body.hasMVar then return none
-    -- Types and instances are not data. A code mentioning them is not written by a program,
-    -- which is the same at every type.
-    let data ← (Lean.collectFVars {} body).fvarIds.anyM fun v => do
-      let type ← whnf (← v.getType)
-      return !type.isSort && (← isClass? type).isNone
-    if data then return none
+    let vars := (Lean.collectFVars {} body).fvarIds
+    let over ← overParameters session vars
+    -- Other data, such as the input, is computed.
+    unless over do
+      if ← vars.anyM isData then return none
     -- A speculative rule may leave the type and the encoder to be found.
     unless ← isDefEq (β.beta #[x]) (← inferType body) do return none
     let type ← instantiateMVars (β.beta #[x])
     let inst ← instantiateMVars (instβ.beta #[x])
     if type.containsFVar x.fvarId! || inst.containsFVar x.fvarId! then return none
     if inst.hasMVar then
-      unless ← isDefEq inst (← synthInstance (← mkAppM ``UniqueEncoding #[mkConst ``Tree, type]))
-        do return none
+      -- A parameter's value may have no encoding.
+      let some found ← synthInstance? (← mkAppM ``UniqueEncoding #[mkConst ``Tree, type]) |
+        return none
+      unless ← isDefEq inst found do return none
     let inst ← instantiateMVars inst
     let code ← mkAppOptM ``encode #[mkConst ``Tree, type, inst, body]
     if ← isConstructorApp (← whnfR body) then
@@ -390,7 +412,7 @@ def closedRule (goal : Lean.Expr) : MetaM (Option Result) := do
         let empty ← mkExpectedTypeHint (← mkEqRefl code)
           (← mkEq code (← mkAppM ``encode #[mkConst ``Tree, mkConst ``Unit.unit]))
         return some ⟨← mkAppM ``HasProgramInO.of_encode #[← mkLambdaFVars #[x] empty, unit]⟩
-    if body.hasFVar then return none
+    if body.hasFVar && !over then return none
     return some ⟨← mkAppOptM ``HasProgramInO.const #[α, instα, type, inst, body]⟩
 
 open Lean Meta Mathlib.Meta.FunProp in
@@ -405,14 +427,15 @@ private def hasSelectedImplementation (name : Name) : MetaM Bool := do
 
 open Lean Meta in
 /-- An assembly of the code of `e` from the code `code` of the input `x`, with the equation
-`A.eval code = ⌜e⌝ₜ`: a field of a field of the input is read, a closed value is a constant, a
-constructor assembles its fields by its encoding equation, and a value with a registered
-`source_view` code equation `⌜e⌝ₜ = ⌜w⌝ₜ` is assembled through `w`. A reducible definition whose
-value is a constructor (`CNF.Literal.pos`) is unfolded at the `root`, where its selected
-implementations have been tried, and inside only if it has none; otherwise the search computes it
-by them. Other definitions are not unfolded here, listed or not; that a listed one is unfolded
-only once it is a request of its own is the present state (plan W126). -/
-private partial def assembly? (x code e : Lean.Expr) (root := false)
+`A.eval code = ⌜e⌝ₜ`: a field of a field of the input is read, a closed value is a constant, and
+so is a value over the request's parameters that holds data (`overParameters`) where its code does
+not mention the input; a constructor assembles its fields by its encoding equation, and a value
+with a registered `source_view` code equation `⌜e⌝ₜ = ⌜w⌝ₜ` is assembled through `w`. A reducible
+definition whose value is a constructor (`CNF.Literal.pos`) is unfolded at the `root`, where its
+selected implementations have been tried, and inside only if it has none; otherwise the search
+computes it by them. Other definitions are not unfolded here, listed or not; that a listed one is
+unfolded only once it is a request of its own is the present state (plan W126). -/
+private partial def assembly? (session : Search.Session) (x code e : Lean.Expr) (root := false)
     (encoded? : Option Lean.Expr := none) (visited : Array Lean.Expr := #[])
     (viewFuel : Nat := 8) : MetaM (Option (Lean.Expr × Lean.Expr)) := do
   let e := e.consumeMData
@@ -424,21 +447,22 @@ private partial def assembly? (x code e : Lean.Expr) (root := false)
   let stated (A proof : Lean.Expr) := do
     return some (A, ← mkExpectedTypeHint proof
       (← mkEq (mkApp2 (mkConst ``Assembly.eval) code A) encoded))
-  if !e.hasFVar && !e.hasMVar then
-    let A := mkApp (mkConst ``Assembly.const) encoded
-    return ← stated A (← mkEqRefl encoded)
+  if !e.hasMVar then
+    if !e.hasFVar || (← pure !encoded.containsFVar x.fvarId! <&&>
+        overParameters session (Lean.collectFVars {} e).fvarIds) then
+      return ← stated (mkApp (mkConst ``Assembly.const) encoded) (← mkEqRefl encoded)
   if let some (path, h) ← fieldPath? x code e (encoded? := some encoded) then
     return ← stated (mkApp (mkConst ``Assembly.read) (toExpr path)) (← mkEqSymm h)
   if e.isAppOfArity ``Prod.mk 4 then
-    let some (A₁, h₁) ← assembly? x code e.appFn!.appArg! (visited := visited)
+    let some (A₁, h₁) ← assembly? session x code e.appFn!.appArg! (visited := visited)
         (viewFuel := viewFuel) | return none
-    let some (A₂, h₂) ← assembly? x code e.appArg! (visited := visited)
+    let some (A₂, h₂) ← assembly? session x code e.appArg! (visited := visited)
         (viewFuel := viewFuel) | return none
     return ← stated (mkApp2 (mkConst ``Assembly.pair) A₁ A₂)
       (← mkCongr (← mkCongrArg (mkConst ``Tree.pair) h₁) h₂)
   if let some (proof, _) ← constructorEncoding e then
     let some (_, _, tuple) := (← inferType proof).eq? | return none
-    let some (A, h) ← assembly? x code tuple.appArg! (encoded? := some tuple)
+    let some (A, h) ← assembly? session x code tuple.appArg! (encoded? := some tuple)
         (visited := visited) (viewFuel := viewFuel) | return none
     return ← stated A (← mkEqTrans h (← mkEqSymm proof))
   if !root then
@@ -451,7 +475,7 @@ private partial def assembly? (x code e : Lean.Expr) (root := false)
         let isWrapper := (w.isApp && w.appArg! == e) ||
           match w with | .proj _ _ b => b == e | _ => false
         if isWrapper then return none
-        let some (A, hw) ← assembly? x code w (encoded? := some r) (visited := visited)
+        let some (A, hw) ← assembly? session x code w (encoded? := some r) (visited := visited)
             (viewFuel := viewFuel - 1) | return none
         stated A (← mkEqTrans hw (← mkEqSymm h))
       if res.isSome then return res
@@ -460,17 +484,18 @@ private partial def assembly? (x code e : Lean.Expr) (root := false)
   let some value ← withReducible <| unfoldDefinition? e | return none
   let value := value.headBeta
   unless ← isConstructorApp value do return none
-  let some (A, h) ← assembly? x code value (visited := visited) (viewFuel := viewFuel) | return none
+  let some (A, h) ← assembly? session x code value (visited := visited) (viewFuel := viewFuel) |
+    return none
   stated A h
 
 open Lean Meta Mathlib.Meta.FunProp in
 /-- A constructor of values at hand is built in one step by its assembly (`HasProgramInO.assemble`),
 found on the source's form `source` and stated on the requested function. -/
-def assembleRule (goal source : Lean.Expr) : MetaM (Option Result) := do
+def assembleRule (session : Search.Session) (goal source : Lean.Expr) : MetaM (Option Result) := do
   let #[α, β, instα, instβ, f, _, _, _] := goal.getAppArgs | return none
   atInput source fun x body => do
     let code ← mkAppOptM ``encode #[mkConst ``Tree, α, instα, x]
-    let some (A, h) ← assembly? x code body.headBeta (root := true) | return none
+    let some (A, h) ← assembly? session x code body.headBeta (root := true) | return none
     return some ⟨← mkAppOptM ``HasProgramInO.assemble
       #[α, β, instα, instβ, f, A, ← mkLambdaFVars #[x] h]⟩
 
