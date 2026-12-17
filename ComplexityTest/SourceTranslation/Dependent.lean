@@ -608,4 +608,82 @@ example : HasProgramIn (fun x : ℕ × ℕ =>
 
 end Let
 
+section Match
+
+/-! A `match` on a computed value names the value by a `let` (plan W57), which is translated as in
+the section above: the `match` then eliminates a part of the input, also where the type of the value
+depends on the input and in a `map` callback. Last, entries read with a bound (plan W130). -/
+
+-- Guards a `match` on a computed value whose branches use the input.
+example := (by source_fun_prop : HasProgramInO (fun x : List Bool × ℕ =>
+  match x.1[x.2]? with
+  | none => x.2
+  | some b => if b then x.2 + 1 else 0) _ _ _)
+
+-- Guards that the value is computed once, also where a branch uses it again: as with
+-- `generalize`, every occurrence of the value is the variable of the `let`.
+theorem hasProgramIn_matchValueOnce : HasProgramIn (fun x : List Bool × ℕ =>
+      match x.1[x.2]? with
+      | none => (x.1[x.2]?, x.2)
+      | some _ => (x.1[x.2]?, x.2 + 1))
+    hole(⊢ program) (fun _ => True) (fun _ => True) := by
+  abstract_hole program using programMatchValueOnce
+  fill_hole program in source_fun_prop
+
+run_meta expectCalls ``programMatchValueOnce ``programLookup 1
+
+-- Guards the same in a `map` callback, the branches using the index.
+example := (by source_fun_prop : HasProgramInO (fun xs : List Bool =>
+  (FinVector.finRange xs.length).map fun j =>
+    match xs[j.val]? with
+    | none => j.val
+    | some b => if b then j.val + 1 else 0) _ _ _)
+
+-- Guards the reading of a list entry in a callback of the stack machine's run circuit, with a
+-- nested pattern.
+example := (by source_fun_prop : HasProgramInO (fun xs : List Bool =>
+  (FinVector.finRange xs.length).map fun i =>
+    match xs[i.val]? with | some true => i.val | _ => xs.length) _ _ _)
+
+-- Records that a `match` with an equation is translated in the same way.
+example := (by source_fun_prop : HasProgramInO (fun x : List Bool × ℕ =>
+  match h : x.1[x.2]? with
+  | none => x.2
+  | some b => if b then x.2 + 1 else 0) _ _ _)
+
+/-- The value is named by hand. -/
+def matchNamed (x : Σ n, List (Fin (n + 1))) : ℕ :=
+  let y := x.2.head?
+  match y with
+  | none => x.1
+  | some i => i.val + x.1
+
+/-- The value is paired with what the branches use. -/
+def matchPaired (x : Σ n, List (Fin (n + 1))) : ℕ :=
+  match (x.2.head?, x.1) with
+  | (none, n) => n
+  | (some i, n) => i.val + n
+
+/-- The branches use only the value. -/
+def matchClosed (x : Σ n, List (Fin (n + 1))) : ℕ :=
+  match x.2.head? with
+  | none => 0
+  | some i => i.val
+
+-- Guards the three forms of a `match` on a value whose type depends on the input. `List.head?`
+-- has no selected implementation and is unfolded.
+example := (by source_fun_prop [matchNamed, List.head?] : HasProgramInO matchNamed _ _ _)
+example := (by source_fun_prop [matchPaired, List.head?] : HasProgramInO matchPaired _ _ _)
+example := (by source_fun_prop [matchClosed, List.head?] : HasProgramInO matchClosed _ _ _)
+
+-- Guards an entry read with a bound, at an index in `Fin` and in `ℕ`: the views
+-- `encode_list_getElem_fin_eq_someValue` and `encode_list_getElem_eq_someValue` read it as an
+-- optional value (plan W130).
+example := (by source_fun_prop : HasProgramInO (fun xs : List Bool =>
+  (FinVector.finRange xs.length).map fun i => if xs[i] then i.val else xs.length) _ _ _)
+example := (by source_fun_prop : HasProgramInO (fun xs : List Bool =>
+  (FinVector.finRange xs.length).map fun i => if xs[i.val] then i.val else xs.length) _ _ _)
+
+end Match
+
 end ComplexityTest.SourceTranslation.Dependent

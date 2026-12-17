@@ -143,6 +143,18 @@ theorem encode_finVector_get_eq_someValue {α : Type*} [UniqueEncoding Tree α] 
 -- After specific views, which avoid reading the whole vector.
 attribute [source_view low] encode_finVector_get_eq_someValue
 
+/-- An entry of a list at an index below its length is read as an optional value. -/
+theorem encode_list_getElem_eq_someValue {α : Type*} [UniqueEncoding Tree α] (xs : List α) (i : ℕ)
+    (h : i < xs.length) : ⌜xs[i]⌝ₜ = ⌜someValue xs[i]?⌝ₜ := by
+  simp [someValue, h]
+
+/-- The same at an index in `Fin`, whose `xs[i]` is another instance of `getElem`. -/
+theorem encode_list_getElem_fin_eq_someValue {α : Type*} [UniqueEncoding Tree α] (xs : List α)
+    {n : ℕ} (i : Fin n) (h : i.val < xs.length) : ⌜xs[i]⌝ₜ = ⌜someValue xs[i.val]?⌝ₜ := by
+  simp [someValue, h]
+
+attribute [source_view low] encode_list_getElem_eq_someValue encode_list_getElem_fin_eq_someValue
+
 /-- Whether the counter of the range loop, read through its binary digits, is nonzero. -/
 def rangeContinues (x : ℕ × List ℕ) : Bool := !x.1.bits.isEmpty
 

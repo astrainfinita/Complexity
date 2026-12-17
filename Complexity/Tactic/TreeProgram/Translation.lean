@@ -968,10 +968,19 @@ private partial def sourceSearch (session : Search.Session)
         if let some r ← Search.attempt (assembleRule goal (target.getArg! decl.funArgId)) then
           return some r
       if let some r ← Search.functionRules search decl target d candidates then return some r
-      -- A `match` on a part of the input is eliminated by its type's elimination rule.
+      -- A `match` on a part of the input is eliminated by its type's elimination rule. One on a
+      -- computed value names the value by a `let` first, after which it is a part of the input.
+      -- No other rule applies to data: they would pass the branches as closures, which have no
+      -- encoding.
       if let .const name _ := d.fn then
         if (← getMatcherInfo? name).isSome || isCasesOnLike env name || isRecCore env name then
           if let some r ← Search.attempt (casesRule search target) then return some r
+          let source := target.getArg! decl.funArgId
+          if ← eliminatesData source then
+            if let some f ← letEliminated? source then
+              return ← search (target.setArg decl.funArgId f)
+            if let some message ← casesMessage? source then session.reject ancestors message
+            return none
       -- A function with one program at every type, at an argument whose type depends on the input.
       if let .const name _ := d.fn then
         unless (← getTheoremsForFunction name ``HasProgramInO).isEmpty do

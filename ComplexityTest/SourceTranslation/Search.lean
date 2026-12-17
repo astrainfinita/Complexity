@@ -190,11 +190,11 @@ example {program : Value → Code Value} {t p : Bool → ℕ}
         done
   trivial
 
--- Records a limit (the kind of plan W38): without `duplicate` listed, the branch fails, and the
--- search goes on to compose the `match` with its branches as closures, throwing while looking for
--- their encoding instead of reporting `duplicate`. A failure in a branch was reported in this way
--- before this definition needed to be listed.
-/-- (Unit → (Bool × Bool) × Bool) × (Unit → (Bool × Bool) × Bool) -/
+-- Guards that a failure in a branch is reported: without `duplicate` listed, the branch fails on
+-- `duplicate`. Until 2026-12-17 the search went on to compose the `match` with its branches as
+-- closures and threw while looking for their encoding, `(Unit → (Bool × Bool) × Bool) × …`
+-- (plan W115).
+/-- error: source translation: `duplicate` needs a selected implementation -/
 #guard_msgs (substring := true) in
 example := (by source_fun_prop [duplicateBranch] : HasProgramInO duplicateBranch _ _ _)
 

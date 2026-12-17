@@ -101,6 +101,49 @@ example (f : ℕ → Bool → Bool) (q : ℕ → Value → Code Value) (t p : �
       match x.1 with | false => x.2.2 | true => f x.2.1 x.2.2) _ (fun _ => 1) (fun _ => 1))
   trivial
 
+-- Guards a `match` on a computed value: the value is named by a `let`, after which the `match`
+-- eliminates a part of the input (plan W57).
+example := (by source_fun_prop : HasProgramInO (fun x : List Bool =>
+  match x.reverse with | [] => x | _ :: ys => ys ++ x) _ _ _)
+
+-- Guards the same inside a branch: one `match` on two values splits on the input's part `x.2` and
+-- then, in a branch, on the computed `x.1.reverse`.
+example := (by source_fun_prop : HasProgramInO (fun x : List Bool × Bool =>
+  match x.2, x.1.reverse with
+  | false, _ => x.1
+  | true, [] => x.1
+  | true, _ :: ys => ys ++ x.1) _ _ _)
+
+-- Guards a discriminant of a structure type matched with a nested pattern: the discriminant `f x`
+-- is named, not the value `(f x).1` the elimination is stuck on, which does not occur in the
+-- source.
+example {pf : Value → Code Value} {t p : List Bool × Bool → ℕ}
+    (f : List Bool × Bool → List Bool × Bool) (_hf : HasProgramInO f pf t p) :=
+  (by source_fun_prop : HasProgramInO (fun x : List Bool × Bool =>
+    match f x with | ([], b) => b | (a :: _, b) => a && b && x.2) _ _ _)
+
+-- Guards that a proof among the discriminants is not named: `letRule` would substitute it back, and
+-- the search would name it again until it runs out of steps.
+example := (by source_fun_prop : HasProgramInO (fun x : List Bool × ℕ =>
+  match Nat.le_refl x.2, x.1.reverse with | _, [] => x.1 | _, _ :: ys => ys) _ _ _)
+
+-- Records that a `match` on a value not depending on the input, a parameter `b`, is not translated.
+-- Guards that this fails at once: a `let` naming `b` would be bound outside the request, and the
+-- `match` would be on a new variable each time.
+/-- error: source translation: no uniform implementation found -/
+#guard_msgs in
+example (b : Bool) :=
+  (by source_fun_prop : HasProgramInO (fun x : List Bool =>
+    match b with | true => x | false => []) _ _ _)
+
+-- Guards that a `match` on a type with no `CaseView` reports so. Until 2026-12-17 the search
+-- composed the `match` with its branches as closures and threw while looking for their encoding
+-- (plan W115).
+/-- error: source translation: a `match` on `ℕ` is not translated: `ℕ` has no `CaseView` -/
+#guard_msgs in
+example := (by source_fun_prop : HasProgramInO (fun x : ℕ × ℕ =>
+  match x.1 with | 0 => x.2 | n + 1 => n + x.2) _ _ _)
+
 end BranchTranslation
 
 end ComplexityTest.SourceTranslation.Basic

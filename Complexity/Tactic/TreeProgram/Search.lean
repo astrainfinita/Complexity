@@ -516,8 +516,10 @@ def letRule (decl : FunPropDecl) (goal fn : Expr) : FunPropM (Option Result) := 
       if yType.hasLooseBVar 0 then dependentLetParts xName xType yName yType yValue yBody
       else if yBody.hasLooseBVar 1 then do
         let f ← mkUncurryFun 2 (.lam xName xType (.lam yName yType yBody default) xBi)
-        let g := .lam xName xType
-          (mkAppN (← mkConstWithFreshMVarLevels ``Prod.mk) #[xType, yType, .bvar 0, yValue]) default
+        -- At the universes of the types: a universe left as a metavariable is never assigned, and
+        -- an instance problem on the pair then gets stuck.
+        let pair := mkConst ``Prod.mk [← getDecLevel xType, ← getDecLevel yType]
+        let g := .lam xName xType (mkAppN pair #[xType, yType, .bvar 0, yValue]) default
         pure (f, g)
       else pure (.lam yName yType yBody default, .lam xName xType yValue default)
     else

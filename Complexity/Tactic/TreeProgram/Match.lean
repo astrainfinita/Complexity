@@ -18,7 +18,8 @@ public meta import Lean.Meta.Match.MatcherApp.Transform
 the input selects a constructor, and the branch of that constructor receives the input with the
 constructor's fields. Its growth is stated by branch (`CaseView.atBranch`). `casesRule` translates a
 `match` on a part of the input by this rule: the branch of a constructor is the source at the input
-rebuilt with the constructor at that part, reduced.
+rebuilt with the constructor at that part, reduced. A `match` on a value computed from the input
+names the value by a `let` first (`letEliminated?`), after which it is a part of the input.
 -/
 
 @[expose] public section
@@ -304,15 +305,32 @@ private structure CaseSplit where
   rebuild : Lean.Expr
 
 open Lean Meta in
+/-- The value that the `match` at the head of a source body eliminates: the major premise of the
+elimination it is stuck on after `unfoldCases`. -/
+private def eliminatedValue? (body : Lean.Expr) : MetaM (Option Lean.Expr) := do
+  let stuck ← unfoldCases body
+  let .const name _ := stuck.getAppFn | return none
+  let .recInfo info ← getConstInfo name | return none
+  return stuck.getAppArgs[info.getMajorIdx]?
+
+open Lean Meta in
+/-- The `CaseView` of a type, with the type's encoding and the number of constructors; none for a
+type without an encoding. -/
+private def caseView? (T : Lean.Expr) : MetaM (Option (Lean.Expr × Lean.Expr × Nat)) := do
+  let .sort (.succ u) ← whnf (← inferType T) | return none
+  let some instT ← synthInstance? (← mkAppM ``UniqueEncoding #[mkConst ``Tree, T]) | return none
+  let k ← mkFreshExprMVar (mkConst ``Nat)
+  let some view ← synthInstance? (mkApp3 (mkConst ``CaseView [u]) T instT k) | return none
+  let some k ← (evalNat (← instantiateMVars k)).run | return none
+  return some (instT, view, k)
+
+open Lean Meta in
 /-- The part of the input that the `match` at the head of a source body eliminates, and its
 view. A constructor at a fixed index is eliminated with the index it is paired with. -/
 private def caseSplit? (f : Lean.Expr) : MetaM (Option CaseSplit) :=
   lambdaTelescope f fun xs body => do
     let #[x] := xs | return none
-    let stuck ← unfoldCases body
-    let .const name _ := stuck.getAppFn | return none
-    let .recInfo info ← getConstInfo name | return none
-    let some major := stuck.getAppArgs[info.getMajorIdx]? | return none
+    let some major ← eliminatedValue? body | return none
     let field (s : Name) (i : Nat) : Lean.Expr → Option Lean.Expr
       | .proj n j b => if n == s && j == i then some b else none
       | e => if e.isAppOfArity (s ++ if i == 0 then `fst else `snd) 3 then e.appArg! else none
@@ -322,12 +340,8 @@ private def caseSplit? (f : Lean.Expr) : MetaM (Option CaseSplit) :=
     for part in candidates do
       let some path ← projectionPath? x part | continue
       let T ← inferType part
-      let .sort (.succ u) ← whnf (← inferType T) | continue
-      let instT ← synthInstance (← mkAppM ``UniqueEncoding #[mkConst ``Tree, T])
-      let k ← mkFreshExprMVar (mkConst ``Nat)
-      let some view ← synthInstance? (mkApp3 (mkConst ``CaseView [u]) T instT k) | continue
-      let some k ← (evalNat (← instantiateMVars k)).run | continue
-      let D ← whnfD (mkApp4 (mkConst ``CaseView.dispatch [u]) T instT (mkNatLit k) view)
+      let some (instT, view, k) ← caseView? T | continue
+      let D ← whnfD (← mkAppOptM ``CaseView.dispatch #[T, instT, mkNatLit k, view])
       if D.hasFVar then continue
       let some rebuild ← rebuildFn x part path | continue
       return some ⟨← mkLambdaFVars xs part, ← mkLambdaFVars xs T, ← mkLambdaFVars xs instT,
@@ -446,5 +460,48 @@ def casesRule (search : Lean.Expr → FunPropM (Option Result)) (goal : Lean.Exp
   let type := type.setArg 6 (← readableBranches (type.getArg! 6)) |>.setArg 7
     (← readableBranches (type.getArg! 7))
   return some ⟨← mkExpectedTypeHint proof type⟩
+
+open Lean Meta in
+/-- Whether the `match` at the head of a source is known to eliminate data. A transport `h ▸ v`
+eliminates a proof; it is computed through the view `encode_eqRec`. -/
+def eliminatesData (f : Lean.Expr) : MetaM Bool :=
+  lambdaTelescope f fun _ body => do
+    let some value ← eliminatedValue? body | return false
+    return !(← isProof value)
+
+open Lean Meta in
+/-- The source `fun x => let y := d x; b'` for `fun x => b` whose `match` at the head eliminates a
+value `d x` that is computed from the input, `b'` being `b` with `d x` replaced by `y` everywhere,
+as `generalize` does. After `Search.letRule` pairs the value with the input, the `match` eliminates
+a part of the input. The value is the first discriminant of the `match` as written that can be
+named; the value a `casesOn` or a recursor is stuck on otherwise. Not named are a part of the input,
+a value marked by `withProgram`, which comes from such a pair already, a value not depending on the
+input, which `letRule` binds outside the request, and a proof, a proposition or a type, which
+`letRule` substitutes back. -/
+def letEliminated? (f : Lean.Expr) : MetaM (Option Lean.Expr) :=
+  lambdaTelescope f fun xs body => do
+    let #[x] := xs | return none
+    let candidates ← match ← matchMatcherApp? body with
+      | some app => pure app.discrs
+      | none => pure (← eliminatedValue? body).toArray
+    let some value ← candidates.findM? fun e => do
+        let T ← inferType e
+        return e.containsFVar x.fvarId! && !e.isAppOf ``withProgram &&
+          (← projectionPath? x e).isNone && !(← isProp T <||> isTypeFormerType T)
+      | return none
+    let body ← withReducible <| kabstract body value
+    unless body.hasLooseBVars do return none
+    mkLambdaFVars xs (.letE `y (← inferType value) value body false)
+
+open Lean Meta in
+/-- Why no rule translates the `match` at the head of a source `f`, where the type of the value it
+eliminates has no `CaseView`. -/
+def casesMessage? (f : Lean.Expr) : MetaM (Option MessageData) :=
+  lambdaTelescope f fun _ body => do
+    let some value ← eliminatedValue? body | return none
+    let T ← inferType value
+    if (← caseView? T).isSome then return none
+    return some (← addMessageContext
+      m!"source translation: a `match` on `{T}` is not translated: `{T}` has no `CaseView`")
 
 end Complexity.TreeProgram.Source
