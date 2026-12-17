@@ -72,6 +72,31 @@ theorem size_encode_increment_le (xs : List Bool) :
   | zero => exact le_of_eq rfl
   | succ n ih => have := size_encode_nat_succ_le n; omega
 
+/-- The code of a sum, bounded through binary digits; the constants are coarse. -/
+@[dominated] theorem size_encode_nat_add_le (m n : ℕ) :
+    ⌜m + n⌝ₜ.size ≤ 4 * (⌜m⌝ₜ.size + ⌜n⌝ₜ.size) + 5 := by
+  have := Nat.length_bits_add_le m n
+  have := size_encode_nat_le_length_bits (m + n)
+  have := length_bits_le_size_encode m
+  have := length_bits_le_size_encode n
+  omega
+
+/-- The code of a difference, bounded through binary digits; the constants are coarse. -/
+@[dominated] theorem size_encode_nat_sub_le (m n : ℕ) : ⌜m - n⌝ₜ.size ≤ 4 * ⌜m⌝ₜ.size + 1 := by
+  have := Nat.length_bits_le_length_bits (Nat.sub_le m n)
+  have := size_encode_nat_le_length_bits (m - n)
+  have := length_bits_le_size_encode m
+  omega
+
+/-- The code of a product, bounded through binary digits; the constants are coarse. -/
+@[dominated] theorem size_encode_nat_mul_le (m n : ℕ) :
+    ⌜m * n⌝ₜ.size ≤ 4 * (⌜m⌝ₜ.size + ⌜n⌝ₜ.size) + 1 := by
+  have := Nat.length_bits_mul_le m n
+  have := size_encode_nat_le_length_bits (m * n)
+  have := length_bits_le_size_encode m
+  have := length_bits_le_size_encode n
+  omega
+
 @[dominated] theorem size_encode_range_le (n : ℕ) : ⌜List.range n⌝ₜ.size ≤ 3 * (n + 1) ^ 2 := by
   induction n with
   | zero => simp

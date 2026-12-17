@@ -517,15 +517,7 @@ theorem hasProgramIn_mulContinues :
 theorem hasProgramIn_mulStep :
     HasProgramIn mulStep hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programMulStep
-  -- The code of a computed sum is not yet known to `dominated` (plan W84); for now it is given
-  -- here.
-  have hsum (m n : ℕ) : ⌜m + n⌝ₜ.size ≤ 4 * (⌜m⌝ₜ.size + ⌜n⌝ₜ.size) + 5 := by
-    have := Nat.length_bits_add_le m n
-    have := size_encode_nat_le_length_bits (m + n)
-    have := length_bits_le_size_encode m
-    have := length_bits_le_size_encode n
-    omega
-  fill_hole program in source_fun_prop (disch := dominated [hsum]) [mulStep]
+  fill_hole program in source_fun_prop [mulStep]
 
 
 attribute [local program] hasProgramIn_mulContinues hasProgramIn_mulStep

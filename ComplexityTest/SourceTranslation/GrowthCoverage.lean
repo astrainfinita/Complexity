@@ -180,15 +180,15 @@ example : HasProgramIn (fun xs : List ℕ => List.range xs.length) hole(⊢ prog
     IsO(fun x => ⌜x⌝ₜ.size ^ 2) IsO(fun x => ⌜x⌝ₜ.size ^ 2) := by
   fill_hole program in source_fun_prop
 
--- Records a limit: the code of a computed number is not known from the program that computes
--- it, so a sum used again is left to the user (plan W84; the mechanism is that of W69, the code
--- size of intermediate values).
-example : True := by
-  fail_if_success
-    have : HasProgramIn (fun x : ℕ × ℕ => x.1 + x.2 + x.1) hole(⊢ program)
-        (IsPoly fun x => ⌜x⌝ₜ.size) (IsPoly fun x => ⌜x⌝ₜ.size) := by
-      fill_hole program in source_fun_prop
-  trivial
+-- A sum used again: the code of the computed sum is bounded by those of its operands
+-- (`size_encode_nat_add_le`, plan W84). A failure means that `dominated` no longer knows it.
+example : HasProgramIn (fun x : ℕ × ℕ => x.1 + x.2 + x.1) hole(⊢ program)
+    (IsPoly fun x => ⌜x⌝ₜ.size) (IsPoly fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
+
+example : HasProgramIn (fun x : ℕ × ℕ => x.1 + x.2 + x.1) hole(⊢ program)
+    IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
 
 end Library
 

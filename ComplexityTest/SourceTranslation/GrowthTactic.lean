@@ -470,6 +470,23 @@ example : True := by
       done
   trivial
 
+-- Guards three levels of a computed sum against a linear bound in the code size: the facts about
+-- the code of a sum (`size_encode_nat_add_le`) are instantiated at the terms of the goal and, for
+-- three rounds, at the terms that these instances bring in.
+example : Dominated (fun x : ℕ × ℕ => ⌜x.1 + x.2 + x.1 + x.2⌝ₜ.size) (fun x => ⌜x⌝ₜ.size) := by
+  dominated
+
+-- Records a limit of the current design (plan W135): one level more needs a fourth round, and the
+-- goal is left open. A polynomial bound (`IsPoly`) is not affected. When this starts to succeed,
+-- the documented limit changes.
+example : True := by
+  fail_if_success
+    have : Dominated (fun x : ℕ × ℕ => ⌜x.1 + x.2 + x.1 + x.2 + x.1⌝ₜ.size)
+        (fun x => ⌜x⌝ₜ.size) := by
+      dominated
+      done
+  trivial
+
 /-- Named fields of a derived structure. -/
 @[tree_encoding]
 structure Pair where

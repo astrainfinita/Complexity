@@ -127,6 +127,15 @@ theorem _root_.Nat.length_bits_add_le (m n : ℕ) :
     (m + n).bits.length ≤ max m.bits.length n.bits.length + 1 := by
   simpa [addCarry_bits] using length_addCarry_le false m.bits n.bits
 
+/-- A product has at most as many binary digits as its factors together. -/
+theorem _root_.Nat.length_bits_mul_le (m n : ℕ) :
+    (m * n).bits.length ≤ m.bits.length + n.bits.length := by
+  have h : (Nat.digits 2 (m * n)).length ≤ (Nat.digits 2 m).length + (Nat.digits 2 n).length := by
+    rw [Nat.digits_length_le_iff one_lt_two, pow_add]
+    exact Nat.mul_lt_mul'' (Nat.lt_base_pow_length_digits one_lt_two)
+      (Nat.lt_base_pow_length_digits one_lt_two)
+  simpa only [Nat.digits_two_eq_bits, List.length_map] using h
+
 /-- Appending low digits, the highest first, below a positive number. -/
 theorem _root_.Nat.bits_foldl_bit {n : ℕ} (hn : n ≠ 0) (ds : List Bool) :
     (ds.foldl (fun m d => Nat.bit d m) n).bits = ds.reverse ++ n.bits := by

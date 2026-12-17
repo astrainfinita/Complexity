@@ -114,10 +114,21 @@ run_elab checkCalls [(``programSubOne, ``programSub)]
 -- Multiplication and addition of index values in a callback, the form of the wire numbers
 -- `k.val * T + j.val` of a circuit simulating a machine (there the indices come from
 -- `FinVector.finRange`, whose program needs `List.range` from
--- `Complexity.Tactic.TreeProgram.Library`, not imported here). The growth is left open: the code of
--- the computed numbers is not known to `dominated` (plan W84).
-example := (by source_fun_prop : HasProgramInO (fun x : ℕ × List (Fin 4) =>
-  x.2.map fun j => j.val * x.1 + j.val) _ _ _)
+-- `Complexity.Tactic.TreeProgram.Library`, not imported here). With the two examples after it,
+-- guards that the code of a computed product, difference or sum is bounded by those of its
+-- operands (`size_encode_nat_mul_le` and the like, plan W84), so that the growth of a number
+-- computed and used again closes. A failure means that `dominated` no longer knows these codes.
+example : HasProgramIn (fun x : ℕ × List (Fin 4) => x.2.map fun j => j.val * x.1 + j.val)
+    hole(⊢ program) (IsPoly fun x => ⌜x⌝ₜ.size) (IsPoly fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
+
+example : HasProgramIn (fun x : ℕ × ℕ => x.1 * x.2 + x.1) hole(⊢ program)
+    IsO(fun x => ⌜x⌝ₜ.size ^ 2) IsO(fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
+
+example : HasProgramIn (fun x : ℕ × ℕ => x.1 - x.2 + x.1) hole(⊢ program)
+    IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  fill_hole program in source_fun_prop
 
 -- Guards that the values compared are the arguments as written, here computed ones: the program of
 -- `decide (x.1 ≤ x.2)` runs on `(x.1.2, x.2 + x.1.1)`, which the growth states, and `x.2 + x.1.1`
