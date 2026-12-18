@@ -450,18 +450,15 @@ theorem hasProgramIn_lt :
 
 attribute [program] hasProgramIn_add hasProgramIn_sub hasProgramIn_le hasProgramIn_lt
 
-/-- Addition of one by the program of the addition; its growth is stated once here. -/
-theorem hasProgramIn_addOne :
-    HasProgramIn (fun n : ℕ => n + 1) hole(⊢ program) IsO(fun n => ⌜n⌝ₜ.size)
-      IsO(fun n => ⌜n⌝ₜ.size) := by
-  abstract_hole program using programAddOne
-  fill_hole program in source_fun_prop
-
+/-- The successor by the program of the addition on `(n, 1)`; its growth is stated once here.
+A chain of `Nat.succ` is folded by the unifier, `n.succ.succ.succ` being the addition on `(n, 2)`
+followed by this program; this is the present state, not a decision (plan W138). -/
 theorem _root_.Nat.hasProgramIn_succ :
-    HasProgramIn Nat.succ programAddOne IsO(fun n => ⌜n⌝ₜ.size) IsO(fun n => ⌜n⌝ₜ.size) :=
-  hasProgramIn_addOne
+    HasProgramIn Nat.succ hole(⊢ program) IsO(fun n => ⌜n⌝ₜ.size) IsO(fun n => ⌜n⌝ₜ.size) := by
+  abstract_hole program using programSucc
+  fill_hole program in source_fun_prop [Nat.succ_eq_add_one]
 
-attribute [program] hasProgramIn_addOne Nat.hasProgramIn_succ
+attribute [program] Nat.hasProgramIn_succ
 
 theorem hasProgramIn_beq :
     HasProgramIn (fun x : ℕ × ℕ => x.1 == x.2) hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size)

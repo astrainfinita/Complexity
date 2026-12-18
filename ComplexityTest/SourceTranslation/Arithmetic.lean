@@ -50,11 +50,9 @@ example : HasProgramInO (fun x : Bool × List Bool => if x.1 = true then x.2.rev
 example := (by source_fun_prop : HasProgramInO (fun x : Bool × Bool × Bool =>
     (x.1 && x.2.1) || (x.2.2 && (x.1 || x.2.1))) _ _ _)
 
--- Addition of one and the successor share the program of the addition, with the growth stated by
--- `hasProgramIn_addOne`.
-example := (by source_fun_prop : HasProgramInO (fun n : ℕ => n + 1) programAddOne
-  (fun n => ⌜n⌝ₜ.size) (fun n => ⌜n⌝ₜ.size))
-example := (by source_fun_prop : HasProgramInO Nat.succ programAddOne
+-- The successor by its selected implementation, the program of the addition on `(n, 1)`, with the
+-- growth stated by `Nat.hasProgramIn_succ`.
+example := (by source_fun_prop : HasProgramInO Nat.succ Nat.programSucc
   (fun n => ⌜n⌝ₜ.size) (fun n => ⌜n⌝ₜ.size))
 
 -- Multiplication and subtraction by their selected implementations, with the growths stated by
@@ -142,6 +140,56 @@ theorem hasProgramInO_leComputed :
   abstract_hole program using programLeComputed
   fill_hole program in source_fun_prop (disch := fail)
 
+run_elab checkCalls [(``programLeComputed, ``programLe), (``programLeComputed, ``programAdd)]
+
+-- Guards that addition of one is an addition of the values as written: `n + 1 + 1 + 1` is three
+-- additions, on `(n, 1)`, `(n + 1, 1)` and `(n + 1 + 1, 1)`, which the growth states. A failure
+-- means that the chain is folded, as with the implementation of `n + 1` in the section below.
+example : HasProgramInO (fun n : ℕ => n + 1 + 1 + 1) hole(⊢ program)
+    (fun n => 1 + ⌜(n, 1)⌝ₜ.size + (1 + 1) + ⌜(n + 1, 1)⌝ₜ.size + (1 + 1) +
+      ⌜(n + 1 + 1, 1)⌝ₜ.size)
+    (fun n => max (max (max (max (max ⌜n⌝ₜ.size ⌜(n, 1)⌝ₜ.size) (max 1 ⌜(n + 1, 1)⌝ₜ.size))
+      ⌜(n + 1, 1)⌝ₜ.size) (max 1 ⌜(n + 1 + 1, 1)⌝ₜ.size)) ⌜(n + 1 + 1, 1)⌝ₜ.size) := by
+  fill_hole program in source_fun_prop (disch := fail)
+
+-- Guards that the implementation selected for `Nat.succ` is not used for `+ 1`, the candidates
+-- being found by the head of the request: in `(x.1 + 1, x.2.succ)`, `x.1 + 1` is computed by
+-- `programAdd` and `x.2.succ` by `Nat.programSucc`.
+theorem hasProgramIn_addOneSucc : HasProgramIn (fun x : ℕ × ℕ => (x.1 + 1, x.2.succ))
+    hole(⊢ program) IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
+  abstract_hole program using programAddOneSucc
+  fill_hole program in source_fun_prop
+
+run_elab checkCalls [(``programAddOneSucc, ``programAdd), (``programAddOneSucc, ``Nat.programSucc)]
+
+-- Records the present state, not a decision: a chain of `Nat.succ` is folded, `n.succ.succ.succ`
+-- being the addition on `(n, 2)` followed by `Nat.programSucc`, as the growth states. The unifier
+-- solves `Nat.succ ?n =?= n.succ.succ.succ` as an equation of offsets, `?n := n + 2`, as it does
+-- for the implementation of `n + 1` in the section below. A failure means that the chain is no
+-- longer folded.
+example : HasProgramInO (fun n : ℕ => n.succ.succ.succ) hole(⊢ program)
+    (fun n => 1 + ⌜(n, 2)⌝ₜ.size + ⌜n + 2⌝ₜ.size)
+    (fun n => max (max ⌜n⌝ₜ.size ⌜(n, 2)⌝ₜ.size) ⌜n + 2⌝ₜ.size) := by
+  fill_hole program in source_fun_prop (disch := fail)
+
+/-! A selected implementation of `n + 1` of its own, registered only in this section: the order of
+the candidates, and the folding of a chain of `+ 1` that it causes. -/
+
+section AddOne
+
+/-- Addition of one by the program of the addition; its growth is stated once here. -/
+theorem hasProgramIn_addOne :
+    HasProgramIn (fun n : ℕ => n + 1) hole(⊢ program) IsO(fun n => ⌜n⌝ₜ.size)
+      IsO(fun n => ⌜n⌝ₜ.size) := by
+  abstract_hole program using programAddOne
+  fill_hole program in source_fun_prop
+
+attribute [local program] hasProgramIn_addOne
+
+-- `n + 1` by this implementation, with the growth stated by `hasProgramIn_addOne`.
+example := (by source_fun_prop : HasProgramInO (fun n : ℕ => n + 1) programAddOne
+  (fun n => ⌜n⌝ₜ.size) (fun n => ⌜n⌝ₜ.size))
+
 theorem hasProgramIn_letOne : HasProgramIn (fun x : ℕ × ℕ => let y := 1; x.1 + y) hole(⊢ program)
     IsO(fun x => ⌜x⌝ₜ.size) IsO(fun x => ⌜x⌝ₜ.size) := by
   abstract_hole program using programLetOne
@@ -159,8 +207,20 @@ theorem hasProgramIn_fstAddOne : HasProgramIn (fun x : ℕ × ℕ => x.1 + 1) ho
 -- A variable bound by `let` is compared through its value: `x.1 + y` with `y := 1` also uses the
 -- implementation of `n + 1`, and the composed implementation is related to the request by an
 -- auxiliary theorem in which `y` is replaced by its value (`typedSourceProof`).
-run_elab checkCalls [(``programLeComputed, ``programLe), (``programLeComputed, ``programAdd),
-  (``programFstAddOne, ``programAddOne), (``programLetOne, ``programAddOne)]
+run_elab checkCalls [(``programFstAddOne, ``programAddOne), (``programLetOne, ``programAddOne)]
+
+-- Records the present state, not a decision: with this implementation `n + 1 + 1 + 1` is the
+-- addition on `(n, 2)` followed by this implementation, as the growth states, not the three
+-- additions above. The pattern `?n + 1` is tried first, and the unifier solves
+-- `?n + 1 =?= n + 1 + 1 + 1` as an equation of offsets, `?n := n + 2`
+-- (`Meta.Config.offsetCnstrs`, on by default); `n + 2` ends in `2`, so it is computed by the
+-- addition. A failure means that this implementation no longer folds the chain.
+example : HasProgramInO (fun n : ℕ => n + 1 + 1 + 1) hole(⊢ program)
+    (fun n => 1 + ⌜(n, 2)⌝ₜ.size + ⌜n + 2⌝ₜ.size)
+    (fun n => max (max ⌜n⌝ₜ.size ⌜(n, 2)⌝ₜ.size) ⌜n + 2⌝ₜ.size) := by
+  fill_hole program in source_fun_prop (disch := fail)
+
+end AddOne
 
 /-- A relation decided by an instance. -/
 def isZero (n : ℕ) : Prop := n = 0
@@ -653,7 +713,7 @@ theorem hasProgramIn_stateStep :
 -- paired, since `(y.a, y.b)` is not `y` itself; also in a step of a loop state.
 run_elab checkCalls [(``programPAdd, ``programAdd), (``programPLt, ``programLt),
   (``programPBeq, ``programBeq), (``programSigmaConstAdd, ``programAdd),
-  (``programStateStep, ``programAdd), (``programStateStep, ``programAddOne)]
+  (``programStateStep, ``programAdd)]
 
 /-- The sum of a pair's components, a reducible alias of `x.1 + x.2`. -/
 @[reducible] def myAddR (p : ℕ × ℕ) : ℕ := p.1 + p.2
