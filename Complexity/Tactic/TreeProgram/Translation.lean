@@ -209,6 +209,16 @@ def programGoal (f : Lean.Expr) : MetaM Lean.Expr := do
   mkAppM ``HasProgramInO #[f, program, ← mkFreshExprMVar growth, ← mkFreshExprMVar growth]
 
 open Lean Meta in
+/-- A structural growth as it is shown: beta redexes and constructor projections reduced, a tree
+not encoded again, and a value that the translation of a `let` marks by `withProgram` shown as
+itself, also in types and proofs. The result is definitionally equal to `growth`. -/
+private def shownGrowth (growth : Lean.Expr) : MetaM Lean.Expr := do
+  let growth ← deltaExpand growth (· == ``withProgram)
+  return (← dsimp growth (← Simp.mkContext
+    (config := { zeta := false, zetaDelta := false, iota := false })
+    (simpTheorems := #[← ({} : SimpTheorems).addConst ``Tree.encode_self]))).1
+
+open Lean Meta in
 /-- Close a program request. Growth placeholders take the produced growth; a stated growth
 leaves the two `Dominated` comparisons for the same program. -/
 def finishProgram (goal : MVarId) (result : Lean.Expr) : MetaM (List MVarId) :=
@@ -224,17 +234,19 @@ def finishProgram (goal : MVarId) (result : Lean.Expr) : MetaM (List MVarId) :=
     return if (← id.isAssigned) || (← id.isReadOnly) then none else some id
   if let some id ← placeholder? target.getAppArgs[5]! then
     discard <| id.checkedAssign actual.getAppArgs[5]!
+  -- The produced growths are those of the result as they are shown. The result is restated with
+  -- them once: comparing them with the growths of the rules again at default transparency, in
+  -- `HasProgramInO.mono` and in the check below, is costly for large growths. The kernel checks
+  -- that the two are definitionally equal.
+  let shown := (actual.setArg 6 (← shownGrowth actual.getAppArgs[6]!)).setArg 7
+    (← shownGrowth actual.getAppArgs[7]!)
+  let result ← if shown == actual then pure result else mkExpectedTypeHint result shown
+  let actual := shown
   let mut obligations := []
   let mut comparisons := #[]
   for i in [6, 7], tag in [`time, `peak] do
     let requested := target.getAppArgs[i]!
-    -- Structural growth is shown with beta redexes and constructor projections reduced, and
-    -- without encoding a tree again. A value that the translation of a `let` marks by
-    -- `withProgram` is shown as itself, also in types and proofs.
-    let growth ← deltaExpand actual.getAppArgs[i]! (· == ``withProgram)
-    let produced := (← dsimp growth (← Simp.mkContext
-      (config := { zeta := false, zetaDelta := false, iota := false })
-      (simpTheorems := #[← ({} : SimpTheorems).addConst ``Tree.encode_self]))).1
+    let produced := actual.getAppArgs[i]!
     if let some id ← placeholder? requested then id.assign produced
     if ← withReducible (isDefEq requested produced) then
       comparisons := comparisons.push (← mkAppM ``Dominated.refl #[produced])

@@ -470,6 +470,27 @@ example {f : ℕ → Bool → Bool} {program : ℕ → Value → Code Value}
 example := (by source_fun_prop :
     HasProgramInO (fun x : Σ n, Fin n × List Bool => x.2.2.map (fun _ => x.2.1.val + 1)) _ _ _)
 
+-- Guards that closing a translation does not compare the shown growths with those of the rules
+-- again at default transparency (plan W108). That comparison grows fast with the entries a `map`
+-- callback returns side by side (with four of these branches on the index about 7 000, with five
+-- about 31 000, in thousand heartbeats like the budget); the example used about 34 000 with it
+-- and about 2 800 without. The budget is about three times that: exceeding it means that the
+-- comparison is back, or that translating such a callback became much costlier.
+set_option maxHeartbeats 8500 in
+example := (by source_fun_prop : HasProgramInO
+    (fun xs : List Bool => (FinVector.finRange (xs.length + 2)).map fun p =>
+      ((if p.val + 1 < xs.length + 2 then p.succ.castSucc
+          else Fin.natAdd (xs.length + 2) ⟨0, by omega⟩ : Fin (xs.length + 2 + 2)),
+        (if p.val = 0 then Fin.castAdd 2 p
+          else Fin.natAdd (xs.length + 2) ⟨0, by omega⟩ : Fin (xs.length + 2 + 2)),
+        (if p.val = 0 then Fin.natAdd (xs.length + 2) ⟨0, by omega⟩
+          else Fin.castAdd 2 p : Fin (xs.length + 2 + 2)),
+        (if p.val = xs.length + 1 then Fin.castAdd 2 p
+          else Fin.natAdd (xs.length + 2) ⟨0, by omega⟩ : Fin (xs.length + 2 + 2)),
+        (if p.val + 1 = xs.length + 1 then p.succ.castSucc
+          else Fin.castAdd 2 p : Fin (xs.length + 2 + 2))))
+    _ _ _)
+
 def repeatFlag (x : Bool × List Unit) : List Bool := x.2.map (fun _ => x.1)
 
 -- The linear growth of a map whose callback returns a captured flag is settled without the
