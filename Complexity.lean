@@ -180,6 +180,7 @@ public import Complexity.Tactic.TreeProgram.Arithmetic
 public import Complexity.Tactic.TreeProgram.Assembly
 public import Complexity.Tactic.TreeProgram.Attributes
 public import Complexity.Tactic.TreeProgram.Environment
+public import Complexity.Tactic.TreeProgram.Exits
 public import Complexity.Tactic.TreeProgram.Fintype
 public import Complexity.Tactic.TreeProgram.Implementation
 public import Complexity.Tactic.TreeProgram.Iteration
